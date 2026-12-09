@@ -45,7 +45,10 @@ jobs:
             -DENABLE_SKIQ=OFF -DENABLE_ZEROMQ=OFF -DENABLE_RF_PLUGINS=OFF \
             -DENABLE_HARDSIM=OFF -DENABLE_GUI=OFF -DENABLE_WERROR=OFF \
             -DGCC_ARCH=x86-64
-      - name: Build only the decoder regression
-        run: cmake --build build/pws-no-rf --target pws_decoder_no_rf_test --parallel 2
-      - name: Run only the decoder regression
-        run: ctest --test-dir build/pws-no-rf -R '^pws_decoder_no_rf_test$' --no-tests=error --output-on-failure
+      - name: Build offline ASN.1 regression targets
+        run: cmake --build build/pws-no-rf --target pws_decoder_no_rf_test s1ap_asn1_test rrc_asn1_test asn1_utils_test --parallel 2
+      - name: Run offline ASN.1 regression targets
+        run: |
+          for test in pws_decoder_no_rf_test s1ap_asn1_test rrc_asn1_test asn1_utils_test; do
+            ctest --test-dir build/pws-no-rf -R "^${test}$" --no-tests=error --output-on-failure || exit 1
+          done
