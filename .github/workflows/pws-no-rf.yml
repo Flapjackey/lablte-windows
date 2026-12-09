@@ -1,0 +1,54 @@
+name: PWS offline regression
+
+on:
+  push:
+    branches:
+      - feature/cmas-restore
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pws-no-rf-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulation:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run synthetic lifecycle tests
+        run: python OsmoCBC-Windows/tests/pws_simulator.py
+
+  decoder:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ pkg-config libfftw3-dev libmbedtls-dev libboost-program-options-dev libconfig++-dev libsctp-dev
+      - name: Configure without station applications or RF backends
+        run: |
+          cmake -S srsRAN_4G -B build/pws-no-rf -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DENABLE_SRSUE=OFF -DENABLE_SRSENB=OFF -DENABLE_SRSEPC=OFF \
+            -DENABLE_PHY_ONLY=OFF -DENABLE_EPC_COMPONENT_TESTS=OFF \
+            -DENABLE_UHD=OFF -DENABLE_BLADERF=OFF -DENABLE_SOAPYSDR=OFF \
+            -DENABLE_SKIQ=OFF -DENABLE_ZEROMQ=OFF -DENABLE_RF_PLUGINS=OFF \
+            -DENABLE_HARDSIM=OFF -DENABLE_GUI=OFF -DENABLE_WERROR=OFF \
+            -DGCC_ARCH=x86-64
+      - name: Build offline ASN.1 regression targets
+        run: cmake --build build/pws-no-rf --target pws_decoder_no_rf_test s1ap_asn1_test rrc_asn1_test asn1_utils_test --parallel 2
+      - name: Run offline ASN.1 regression targets
+        run: |
+          for test in pws_decoder_no_rf_test s1ap_asn1_test rrc_asn1_test asn1_utils_test; do
+            ctest --test-dir build/pws-no-rf -R "^${test}$" --no-tests=error --output-on-failure || exit 1
+          done

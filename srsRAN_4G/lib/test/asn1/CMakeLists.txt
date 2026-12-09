@@ -57,3 +57,9 @@ target_link_libraries(nas_decoder srsran_asn1)
 
 add_executable(nas_5g_msg_test nas_5g_msg_test.cc)
 target_link_libraries(nas_5g_msg_test nas_5g_msg)
+
+# PWS decoder-only regression; no network or radio processes.
+add_executable(pws_decoder_no_rf_test pws_decoder_no_rf_test.cc)
+target_link_libraries(pws_decoder_no_rf_test rrc_asn1 s1ap_asn1 asn1_utils srsran_common ${ATOMIC_LIBS})
+add_test(NAME pws_decoder_no_rf_test COMMAND pws_decoder_no_rf_test)
+set_tests_properties(pws_decoder_no_rf_test PROPERTIES TIMEOUT 15 LABELS "no-rf;pws")
