@@ -5,6 +5,7 @@ on:
     branches:
       - feature/cmas-restore
       - feature/pws-no-rf-validation
+      - feature/pws-offline-integration
       - main
   workflow_dispatch:
 
@@ -77,3 +78,11 @@ jobs:
           for test in pws_decoder_no_rf_test s1ap_asn1_test rrc_asn1_test asn1_utils_test; do
             ctest --test-dir build/pws-no-rf -R "^${test}$" --no-tests=error --output-on-failure || exit 1
           done
+
+      - name: Gate offline simulation on native negative fixture results
+        shell: bash
+        run: |
+          set -o pipefail
+          build/pws-no-rf/lib/test/asn1/pws_decoder_no_rf_test | tee build/pws-no-rf/native-fixtures.txt
+          python3 OsmoCBC-Windows/tests/pws_native_acceptance.py --report build/pws-no-rf/native-fixtures.txt
+          python3 OsmoCBC-Windows/tests/pws_offline_runner.py --summary "$GITHUB_STEP_SUMMARY"

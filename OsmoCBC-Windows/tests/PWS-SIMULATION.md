@@ -60,15 +60,21 @@ CTest target: pws-guarded-no-rf. CI publishes a Markdown test summary. There are
 
 ## Stage 6: offline validation acceptance checklist
 
-CI now invokes each of the three Python CTest registrations independently. A missing registration fails the build. The guarded runner also checks a minimum test count per suite, checks that all discovered tests actually ran, and treats skips as failures. These checks are pending their first CI run.
+CI now invokes each of the three Python CTest registrations independently. A missing registration fails the build. The guarded runner also checks a minimum test count per suite, checks that all discovered tests actually ran, and treats skips as failures. These checks passed in GitHub Actions run 48390451075.
 
 | Acceptance criterion | Evidence |
 | --- | --- |
 | Synthetic lifecycle and failure scenarios | 45 Python tests passed in run 48389745216 |
 | Existing CBC codecs and loopback integration on Windows | Passed in run 48389745216 |
 | Existing ASN.1 regressions and incomplete-input rejection on Linux | Passed in run 48389745216 |
-| All three Python CTest registrations | Pending new CI run |
+| All three Python CTest registrations | Passed in run 48390451075 |
 | Native Windows srsRAN C++ compatibility | Not established by these jobs |
 | Production CMAS delivery and 3GPP interoperability | Not implemented or demonstrated by this suite |
 
 Scope boundary: this is an offline regression baseline, not a restored CMAS service. Passing these checks does not justify enabling real alerts, radio transmission or claiming interoperability. Do not treat simulator completion as completion of production CMAS.
+
+## Stage 7: native decoder acceptance gate
+
+The fixed decoder regression now emits eight labeled verdicts for the existing zero-length and one-byte negative fixtures. CI checks the executable exit status and validates the complete report with `pws_native_acceptance.py` before running the guarded model on the same Linux runner. Missing, duplicate, malformed and unexpectedly accepted fixture results fail the gate. The parser also has eight standalone unit tests using synthetic reports.
+
+This connects test evidence across native and Python components. It is not a production protocol bridge: no decoded warning payload, real transport, live station, or RF output is involved. The new native-to-Python CI gate is pending its first run.

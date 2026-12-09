@@ -12,7 +12,11 @@ bool rejects_short_inputs(const char* label)
   for (uint32_t length = 0; length < sizeof(bytes); ++length) {
     Message message{};
     asn1::cbit_ref input(bytes, length);
-    if (message.unpack(input) == asn1::SRSASN_SUCCESS) {
+    const bool rejected = message.unpack(input) != asn1::SRSASN_SUCCESS;
+    // Fixed fixture metadata only, never raw or decoded message content.
+    std::printf("PWS_FIXTURE_V1 %s %u %s\n", label, static_cast<unsigned>(length),
+                rejected ? "rejected" : "unexpected-accept");
+    if (!rejected) {
       std::fprintf(stderr, "%s accepted incomplete input of length %u\n", label, static_cast<unsigned>(length));
       return false;
     }
@@ -25,10 +29,10 @@ int main()
 {
   srslog::init();
   bool ok = true;
-  ok &= rejects_short_inputs<asn1::rrc::sib_type12_r9_s>("RRC SIB12");
-  ok &= rejects_short_inputs<asn1::s1ap::write_replace_warning_request_s>("S1AP warning request");
-  ok &= rejects_short_inputs<asn1::s1ap::write_replace_warning_resp_s>("S1AP warning response");
-  ok &= rejects_short_inputs<asn1::s1ap::kill_request_s>("S1AP cancellation request");
+  ok &= rejects_short_inputs<asn1::rrc::sib_type12_r9_s>("rrc-short");
+  ok &= rejects_short_inputs<asn1::s1ap::write_replace_warning_request_s>("s1ap-request-short");
+  ok &= rejects_short_inputs<asn1::s1ap::write_replace_warning_resp_s>("s1ap-response-short");
+  ok &= rejects_short_inputs<asn1::s1ap::kill_request_s>("s1ap-cancel-short");
   srslog::flush();
   return ok ? 0 : 1;
 }
