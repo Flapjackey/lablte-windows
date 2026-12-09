@@ -35,21 +35,37 @@ def main():
     args = parser.parse_args()
     sys.addaudithook(deny_external_io)
     loader = unittest.TestLoader()
-    suite = loader.loadTestsFromNames(
-        ["pws_simulator", "pws_scenario_test", "pws_validation_test"])
-    suite.addTests(loader.loadTestsFromTestCase(GuardTests))
+    # Keep a floor per suite so accidental discovery changes cannot silently
+    # turn a partial regression run green. New tests can increase the counts.
+    suite = unittest.TestSuite()
+    minimums = {"pws_simulator": 16, "pws_scenario_test": 12,
+                "pws_validation_test": 14}
+    for name, minimum in minimums.items():
+        group = loader.loadTestsFromName(name)
+        if group.countTestCases() < minimum:
+            raise RuntimeError("incomplete test discovery: " + name)
+        suite.addTests(group)
+    guard = loader.loadTestsFromTestCase(GuardTests)
+    if guard.countTestCases() < 3:
+        raise RuntimeError("incomplete audit guard test discovery")
+    suite.addTests(guard)
+    expected = suite.countTestCases()
     result = unittest.TextTestRunner(verbosity=2).run(suite)
+    complete = result.testsRun == expected and not result.skipped
+    passed = result.wasSuccessful() and complete
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as report:
             report.write("\n## Offline Python regression\n\n")
             report.write("| Metric | Count |\n|---|---:|\n")
-            for label, count in (("Run", result.testsRun),
+            for label, count in (("Expected", expected),
+                                 ("Run", result.testsRun),
                                  ("Failures", len(result.failures)),
                                  ("Errors", len(result.errors)),
                                  ("Skipped", len(result.skipped))):
                 report.write("| {} | {} |\n".format(label, count))
+            report.write("\nResult: {}.\n".format("PASS" if passed else "FAIL"))
             report.write("\nPython audit guard enabled; not an OS sandbox.\n")
-    return 0 if result.wasSuccessful() and result.testsRun > 0 else 1
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

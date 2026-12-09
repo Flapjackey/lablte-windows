@@ -37,6 +37,13 @@ jobs:
         run: cmake -S OsmoCBC-Windows -B build/cbc-no-rf -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON
       - name: Build native CBC test targets
         run: cmake --build build/cbc-no-rf --config Release --target cbc-tests osmo-cbc --parallel 2
+      - name: Verify registered Python CTest targets
+        shell: pwsh
+        run: |
+          foreach ($test in @("pws-simulation-no-rf", "pws-scenarios-no-rf", "pws-guarded-no-rf")) {
+            ctest --test-dir build/cbc-no-rf -C Release -R "^$test$" --no-tests=error --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Run existing CBC codec unit tests
         run: ctest --test-dir build/cbc-no-rf -C Release -R "^protocol-and-config$" --no-tests=error --output-on-failure
       - name: Run existing CBC loopback fixture

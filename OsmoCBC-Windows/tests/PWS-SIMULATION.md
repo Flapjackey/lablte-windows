@@ -56,4 +56,19 @@ The private JSON decoder now rejects duplicate keys, nonfinite constants, non-UT
 
     python OsmoCBC-Windows/tests/pws_offline_runner.py
 
-CTest target: pws-guarded-no-rf. CI publishes a Markdown test summary. There are 45 Python test methods in total (16 lifecycle, 12 scenarios, 14 validation, 3 guard). Stage 5 results are pending CI. No production LTE source, protocol encoder, radio configuration or phone delivery path is changed.
+CTest target: pws-guarded-no-rf. CI publishes a Markdown test summary. There are 45 Python test methods in total (16 lifecycle, 12 scenarios, 14 validation, 3 guard). Stage 5 passed in GitHub Actions run 48389745216: 45 Python tests completed in 0.019 seconds, with all three CI jobs successful. No production LTE source, protocol encoder, radio configuration or phone delivery path is changed.
+
+## Stage 6: offline validation acceptance checklist
+
+CI now invokes each of the three Python CTest registrations independently. A missing registration fails the build. The guarded runner also checks a minimum test count per suite, checks that all discovered tests actually ran, and treats skips as failures. These checks are pending their first CI run.
+
+| Acceptance criterion | Evidence |
+| --- | --- |
+| Synthetic lifecycle and failure scenarios | 45 Python tests passed in run 48389745216 |
+| Existing CBC codecs and loopback integration on Windows | Passed in run 48389745216 |
+| Existing ASN.1 regressions and incomplete-input rejection on Linux | Passed in run 48389745216 |
+| All three Python CTest registrations | Pending new CI run |
+| Native Windows srsRAN C++ compatibility | Not established by these jobs |
+| Production CMAS delivery and 3GPP interoperability | Not implemented or demonstrated by this suite |
+
+Scope boundary: this is an offline regression baseline, not a restored CMAS service. Passing these checks does not justify enabling real alerts, radio transmission or claiming interoperability. Do not treat simulator completion as completion of production CMAS.
