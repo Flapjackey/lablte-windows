@@ -91,6 +91,9 @@ if(BUILD_TESTING)
     add_test(NAME protocol-and-config COMMAND cbc-tests)
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
+        add_test(NAME pws-simulation-no-rf COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/pws_simulator.py)
+        set_tests_properties(pws-simulation-no-rf PROPERTIES TIMEOUT 10)
         add_test(NAME windows-integration COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration.py
             $<TARGET_FILE:osmo-cbc> $<TARGET_FILE:cbc-tests>)
