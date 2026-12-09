@@ -1,0 +1,27 @@
+**/build/
+**/dist/
+**/logs/
+/.deps/
+/.codex/
+/.idea/
+/.vs/
+/.vscode/
+/.env
+*.user
+*.tmp
+*.log
+*.pcap
+*.pcapng
+*.grsp
+*.exe
+*.dll
+*.obj
+*.pdb
+*.zip
+*.hex
+*.bin
+*.tsv
+*.csv
+!examples/*.csv
+# Public PHY test inputs from the pinned srsRAN tree.
+!srsRAN_4G/lib/src/phy/phch/test/*.bin

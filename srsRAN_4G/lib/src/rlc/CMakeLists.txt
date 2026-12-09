@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+set(SOURCES rlc.cc
+            rlc_tm.cc
+            rlc_um_base.cc
+            rlc_um_lte.cc
+            rlc_um_nr.cc
+            rlc_am_base.cc
+            rlc_am_lte.cc
+            rlc_am_nr.cc
+            rlc_am_lte_packing.cc
+            rlc_am_nr_packing.cc
+            bearer_mem_pool.cc)
+
+add_library(srsran_rlc STATIC ${SOURCES})
+target_link_libraries(srsran_rlc srsran_common ${ATOMIC_LIBS})
+install(TARGETS srsran_rlc DESTINATION ${LIBRARY_DIR} OPTIONAL)

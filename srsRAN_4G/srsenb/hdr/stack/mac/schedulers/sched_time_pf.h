@@ -1,0 +1,79 @@
+// SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#ifndef SRSRAN_SCHED_TIME_PF_H
+#define SRSRAN_SCHED_TIME_PF_H
+
+#include "sched_base.h"
+#include "srsenb/hdr/common/common_enb.h"
+#include "srsran/adt/circular_map.h"
+#include <queue>
+
+namespace srsenb {
+
+class sched_time_pf final : public sched_base
+{
+  using ue_cit_t = sched_ue_list::const_iterator;
+
+public:
+  sched_time_pf(const sched_cell_params_t& cell_params_, const sched_interface::sched_args_t& sched_args);
+  void sched_dl_users(sched_ue_list& ue_db, sf_sched* tti_sched) override;
+  void sched_ul_users(sched_ue_list& ue_db, sf_sched* tti_sched) override;
+
+private:
+  void new_tti(sched_ue_list& ue_db, sf_sched* tti_sched);
+
+  const sched_cell_params_t* cc_cfg         = nullptr;
+  float                      fairness_coeff = 1;
+
+  srsran::tti_point current_tti_rx;
+
+  struct ue_ctxt {
+    ue_ctxt(uint16_t rnti_, float fairness_coeff_) : rnti(rnti_), fairness_coeff(fairness_coeff_) {}
+    float    dl_avg_rate() const { return dl_nof_samples == 0 ? 0 : dl_avg_rate_; }
+    float    ul_avg_rate() const { return ul_nof_samples == 0 ? 0 : ul_avg_rate_; }
+    uint32_t dl_count() const { return dl_nof_samples; }
+    uint32_t ul_count() const { return ul_nof_samples; }
+    void     new_tti(const sched_cell_params_t& cell, sched_ue& ue, sf_sched* tti_sched);
+    void     save_dl_alloc(uint32_t alloc_bytes, float alpha);
+    void     save_ul_alloc(uint32_t alloc_bytes, float alpha);
+
+    const uint16_t rnti;
+    const float    fairness_coeff;
+
+    int                 ue_cc_idx  = 0;
+    float               dl_prio    = 0;
+    float               ul_prio    = 0;
+    const dl_harq_proc* dl_retx_h  = nullptr;
+    const dl_harq_proc* dl_newtx_h = nullptr;
+    const ul_harq_proc* ul_h       = nullptr;
+
+  private:
+    float    dl_avg_rate_   = 0;
+    float    ul_avg_rate_   = 0;
+    uint32_t dl_nof_samples = 0;
+    uint32_t ul_nof_samples = 0;
+  };
+
+  rnti_map_t<ue_ctxt> ue_history_db;
+
+  struct ue_dl_prio_compare {
+    bool operator()(const ue_ctxt* lhs, const ue_ctxt* rhs) const;
+  };
+  struct ue_ul_prio_compare {
+    bool operator()(const ue_ctxt* lhs, const ue_ctxt* rhs) const;
+  };
+
+  using ue_dl_queue_t = std::priority_queue<ue_ctxt*, std::vector<ue_ctxt*>, ue_dl_prio_compare>;
+  using ue_ul_queue_t = std::priority_queue<ue_ctxt*, std::vector<ue_ctxt*>, ue_ul_prio_compare>;
+
+  ue_dl_queue_t dl_queue;
+  ue_ul_queue_t ul_queue;
+
+  uint32_t try_dl_alloc(ue_ctxt& ue_ctxt, sched_ue& ue, sf_sched* tti_sched);
+  uint32_t try_ul_alloc(ue_ctxt& ue_ctxt, sched_ue& ue, sf_sched* tti_sched);
+};
+
+} // namespace srsenb
+
+#endif // SRSRAN_SCHED_TIME_PF_H

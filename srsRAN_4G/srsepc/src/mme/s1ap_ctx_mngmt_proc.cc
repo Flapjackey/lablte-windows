@@ -1,0 +1,360 @@
+// SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#include "srsepc/hdr/mme/s1ap_ctx_mngmt_proc.h"
+#include "srsepc/hdr/mme/s1ap.h"
+#include "srsran/common/bcd_helpers.h"
+#include "srsran/common/buffer_pool.h"
+#include "srsran/common/int_helpers.h"
+#include "srsran/common/liblte_security.h"
+
+namespace srsepc {
+
+s1ap_ctx_mngmt_proc* s1ap_ctx_mngmt_proc::m_instance    = NULL;
+pthread_mutex_t      s1ap_ctx_mngmt_proc_instance_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+s1ap_ctx_mngmt_proc::s1ap_ctx_mngmt_proc()
+{
+  return;
+}
+
+s1ap_ctx_mngmt_proc::~s1ap_ctx_mngmt_proc()
+{
+  return;
+}
+
+s1ap_ctx_mngmt_proc* s1ap_ctx_mngmt_proc::get_instance()
+{
+  pthread_mutex_lock(&s1ap_ctx_mngmt_proc_instance_mutex);
+  if (NULL == m_instance) {
+    m_instance = new s1ap_ctx_mngmt_proc();
+  }
+  pthread_mutex_unlock(&s1ap_ctx_mngmt_proc_instance_mutex);
+  return (m_instance);
+}
+
+void s1ap_ctx_mngmt_proc::cleanup()
+{
+  pthread_mutex_lock(&s1ap_ctx_mngmt_proc_instance_mutex);
+  if (NULL != m_instance) {
+    delete m_instance;
+    m_instance = NULL;
+  }
+  pthread_mutex_unlock(&s1ap_ctx_mngmt_proc_instance_mutex);
+}
+
+void s1ap_ctx_mngmt_proc::init()
+{
+  m_s1ap      = s1ap::get_instance();
+  m_mme_gtpc  = mme_gtpc::get_instance();
+  m_s1ap_args = m_s1ap->m_s1ap_args;
+}
+
+bool s1ap_ctx_mngmt_proc::send_initial_context_setup_request(nas* nas_ctx, uint16_t erab_to_setup,
+                                                            const srsran::byte_buffer_t* nas_pdu)
+{
+  m_logger.info("Preparing to send Initial Context Setup request");
+
+  // Get UE Context/E-RAB Context to setup
+  emm_ctx_t* emm_ctx = &nas_ctx->m_emm_ctx;
+  ecm_ctx_t* ecm_ctx = &nas_ctx->m_ecm_ctx;
+  esm_ctx_t* esm_ctx = &nas_ctx->m_esm_ctx[erab_to_setup];
+  sec_ctx_t* sec_ctx = &nas_ctx->m_sec_ctx;
+
+  // Prepare reply PDU
+  s1ap_pdu_t tx_pdu;
+  tx_pdu.set_init_msg().load_info_obj(ASN1_S1AP_ID_INIT_CONTEXT_SETUP);
+
+  asn1::s1ap::init_context_setup_request_s& in_ctx_req = tx_pdu.init_msg().value.init_context_setup_request();
+
+  // Add MME and eNB S1AP Ids
+  in_ctx_req->mme_ue_s1ap_id.value = ecm_ctx->mme_ue_s1ap_id;
+  in_ctx_req->enb_ue_s1ap_id.value = ecm_ctx->enb_ue_s1ap_id;
+
+  // UE-AMBR
+  in_ctx_req->ueaggregate_maximum_bitrate.value.ueaggregate_maximum_bit_rate_dl = 1000000000;
+  in_ctx_req->ueaggregate_maximum_bitrate.value.ueaggregate_maximum_bit_rate_ul = 1000000000;
+
+  // Number of E-RABs to be setup
+  auto& ims = nas_ctx->m_esm_ctx[ims_bearer_id];
+  const bool resume_ims = emm_ctx->state == EMM_STATE_REGISTERED && ims.nas_accepted && ims.pdn_addr_alloc.ipv4_present;
+  in_ctx_req->erab_to_be_setup_list_ctxt_su_req.value.resize(resume_ims ? 2 : 1);
+  in_ctx_req->erab_to_be_setup_list_ctxt_su_req.value[0].load_info_obj(ASN1_S1AP_ID_ERAB_TO_BE_SETUP_ITEM_CTXT_SU_REQ);
+
+  // Setup eRAB context
+  asn1::s1ap::erab_to_be_setup_item_ctxt_su_req_s& erab_ctx_req =
+      in_ctx_req->erab_to_be_setup_list_ctxt_su_req.value[0]->erab_to_be_setup_item_ctxt_su_req();
+  erab_ctx_req.erab_id = esm_ctx->erab_id;
+
+  // Setup E-RAB QoS parameters
+  erab_ctx_req.erab_level_qos_params.qci                             = esm_ctx->qci;
+  erab_ctx_req.erab_level_qos_params.alloc_retention_prio.prio_level = 15; // lowest
+  erab_ctx_req.erab_level_qos_params.alloc_retention_prio.pre_emption_cap =
+      asn1::s1ap::pre_emption_cap_opts::shall_not_trigger_pre_emption;
+  erab_ctx_req.erab_level_qos_params.alloc_retention_prio.pre_emption_vulnerability =
+      asn1::s1ap::pre_emption_vulnerability_opts::not_pre_emptable;
+  erab_ctx_req.erab_level_qos_params.gbr_qos_info_present = false;
+
+  // Set E-RAB S-GW F-TEID
+  erab_ctx_req.transport_layer_address.resize(32); // IPv4
+  asn1::bitstring_utils::from_number(
+      erab_ctx_req.transport_layer_address.data(), ntohl(esm_ctx->sgw_s1u_fteid.ipv4), 32);
+  erab_ctx_req.gtp_teid.from_number(esm_ctx->sgw_s1u_fteid.teid);
+  if (resume_ims) {
+    auto& entry = in_ctx_req->erab_to_be_setup_list_ctxt_su_req.value[1];
+    entry.load_info_obj(ASN1_S1AP_ID_ERAB_TO_BE_SETUP_ITEM_CTXT_SU_REQ);
+    auto& item = entry->erab_to_be_setup_item_ctxt_su_req();
+    item.erab_id = ims_bearer_id;
+    item.erab_level_qos_params = erab_ctx_req.erab_level_qos_params;
+    item.erab_level_qos_params.qci = ims.qci;
+    item.transport_layer_address.from_number(ntohl(ims.sgw_s1u_fteid.ipv4), 32);
+    item.gtp_teid.from_number(ims.sgw_s1u_fteid.teid);
+  }
+
+  // Set UE security capabilities and k_enb
+  for (int i = 0; i < 3; i++) {
+    if (sec_ctx->ue_network_cap.eea[i + 1] == true) {
+      in_ctx_req->ue_security_cap.value.encryption_algorithms.set(16 - i, true); // EEA supported
+    } else {
+      in_ctx_req->ue_security_cap.value.encryption_algorithms.set(16 - i, false); // EEA not supported
+    }
+    if (sec_ctx->ue_network_cap.eia[i + 1] == true) {
+      in_ctx_req->ue_security_cap.value.integrity_protection_algorithms.set(16 - i, true); // EIA supported
+    } else {
+      in_ctx_req->ue_security_cap.value.integrity_protection_algorithms.set(16 - i, false); // EIA not supported
+    }
+  }
+
+  // Get K eNB
+  // memcpy(in_ctx_req->security_key.value.data(),sec_ctx->k_enb, 32);
+  for (uint8_t i = 0; i < 32; ++i) {
+    in_ctx_req->security_key.value.data()[31 - i] = sec_ctx->k_enb[i];
+  }
+
+  srsran::unique_byte_buffer_t attach_accept;
+  if (nas_pdu == nullptr && emm_ctx->state == EMM_STATE_DEREGISTERED) {
+    // Attach procedure initiated from an attach request
+    srsran::console("Adding attach accept to Initial Context Setup Request\n");
+    m_logger.info("Adding attach accept to Initial Context Setup Request");
+    attach_accept = srsran::make_byte_buffer();
+    if (!attach_accept || !nas_ctx->pack_attach_accept(attach_accept.get())) {
+      return false;
+    }
+    nas_pdu = attach_accept.get();
+  }
+  if (nas_pdu != nullptr) {
+    erab_ctx_req.nas_pdu_present = true;
+    erab_ctx_req.nas_pdu.resize(nas_pdu->N_bytes);
+    memcpy(erab_ctx_req.nas_pdu.data(), nas_pdu->msg, nas_pdu->N_bytes);
+  }
+
+  if (!m_s1ap->s1ap_tx_pdu(tx_pdu, &ecm_ctx->enb_sri)) {
+    m_logger.error("Error sending Initial Context Setup Request.");
+    return false;
+  }
+
+  // Change E-RAB state to Context Setup Requested and save S-GW control F-TEID
+  esm_ctx->state = ERAB_CTX_REQUESTED;
+  if (resume_ims) {
+    ims.state = ERAB_CTX_REQUESTED;
+    ims.modify_pending = false;
+  }
+
+  struct in_addr addr;
+  addr.s_addr = htonl(erab_ctx_req.transport_layer_address.to_number());
+  srsran::console("Sent Initial Context Setup Request. E-RAB id %d \n", erab_ctx_req.erab_id);
+  m_logger.info(
+      "Initial Context -- S1-U TEID 0x%" PRIx64 ". IP %s ", erab_ctx_req.gtp_teid.to_number(), inet_ntoa(addr));
+  m_logger.info("Initial Context Setup Request -- eNB UE S1AP Id %d, MME UE S1AP Id %" PRIu64 "",
+                in_ctx_req->enb_ue_s1ap_id.value.value,
+                in_ctx_req->mme_ue_s1ap_id.value.value);
+  m_logger.info("Initial Context Setup Request -- E-RAB id %d", erab_ctx_req.erab_id);
+  m_logger.info("Initial Context Setup Request -- S1-U TEID 0x%" PRIu64 ". IP %s ",
+                erab_ctx_req.gtp_teid.to_number(),
+                inet_ntoa(addr));
+  m_logger.info("Initial Context Setup Request -- S1-U TEID 0x%" PRIu64 ". IP %s ",
+                erab_ctx_req.gtp_teid.to_number(),
+                inet_ntoa(addr));
+  m_logger.info("Initial Context Setup Request -- QCI %d", erab_ctx_req.erab_level_qos_params.qci);
+  return true;
+}
+
+bool s1ap_ctx_mngmt_proc::handle_initial_context_setup_response(
+    const asn1::s1ap::init_context_setup_resp_s& in_ctxt_resp)
+{
+  uint32_t mme_ue_s1ap_id = in_ctxt_resp->mme_ue_s1ap_id.value.value;
+  nas*     nas_ctx        = m_s1ap->find_nas_ctx_from_mme_ue_s1ap_id(mme_ue_s1ap_id);
+  if (nas_ctx == nullptr) {
+    m_logger.error("Could not find UE's context in active UE's map");
+    return false;
+  }
+
+  emm_ctx_t* emm_ctx = &nas_ctx->m_emm_ctx;
+  ecm_ctx_t* ecm_ctx = &nas_ctx->m_ecm_ctx;
+  if (in_ctxt_resp->enb_ue_s1ap_id.value.value != ecm_ctx->enb_ue_s1ap_id) {
+    return false;
+  }
+
+  srsran::console("Received Initial Context Setup Response\n");
+
+  // Setup E-RABs
+  for (const asn1::protocol_ie_single_container_s<asn1::s1ap::erab_setup_item_ctxt_su_res_ies_o>& ie_container :
+       in_ctxt_resp->erab_setup_list_ctxt_su_res.value) {
+    // Get E-RAB setup context item and E-RAB Id
+    const asn1::s1ap::erab_setup_item_ctxt_su_res_s& erab_setup_item_ctxt = ie_container->erab_setup_item_ctxt_su_res();
+    uint8_t                                          erab_id              = erab_setup_item_ctxt.erab_id;
+    if (erab_id >= MAX_ERABS_PER_UE || erab_setup_item_ctxt.transport_layer_address.length() != 32) {
+      return false;
+    }
+
+    // Make sure we requested the context setup
+    esm_ctx_t* esm_ctx = &nas_ctx->m_esm_ctx[erab_id];
+    if (esm_ctx->state != ERAB_CTX_REQUESTED) {
+      m_logger.error("E-RAB requested was not previously requested %d", erab_id);
+      return false;
+    }
+
+    // Mark E-RAB with context setup
+    esm_ctx->state = ERAB_CTX_SETUP;
+
+    // Set the GTP information
+    esm_ctx->enb_fteid.teid = erab_setup_item_ctxt.gtp_teid.to_number();
+    esm_ctx->enb_fteid.ipv4 = ntohl(erab_setup_item_ctxt.transport_layer_address.to_number());
+
+    char           enb_addr_str[INET_ADDRSTRLEN + 1] = {};
+    struct in_addr tmp_addr                          = {};
+    tmp_addr.s_addr                                  = esm_ctx->enb_fteid.ipv4;
+    const char* err                                  = inet_ntop(AF_INET, &tmp_addr, enb_addr_str, INET_ADDRSTRLEN);
+    if (err == nullptr) {
+      m_logger.error("Error converting IP to string");
+    }
+
+    m_logger.info("E-RAB Context Setup. E-RAB id %d", esm_ctx->erab_id);
+    m_logger.info("E-RAB Context -- eNB TEID 0x%x, eNB Address %s", esm_ctx->enb_fteid.teid, enb_addr_str);
+    srsran::console("E-RAB Context Setup. E-RAB id %d\n", esm_ctx->erab_id);
+    srsran::console("E-RAB Context -- eNB TEID 0x%x; eNB GTP-U Address %s\n", esm_ctx->enb_fteid.teid, enb_addr_str);
+  }
+
+  if (emm_ctx->state == EMM_STATE_REGISTERED) {
+    srsran::console("Initial Context Setup Response triggered from Service Request.\n");
+    srsran::console("Sending Modify Bearer Request.\n");
+    m_mme_gtpc->send_modify_bearer_request(emm_ctx->imsi, 5, &nas_ctx->m_esm_ctx[5].enb_fteid);
+    auto& ims = nas_ctx->m_esm_ctx[ims_bearer_id];
+    if (ims.state == ERAB_CTX_REQUESTED) {
+      nas_ctx->fail_ims_setup(LIBLTE_MME_ESM_CAUSE_INSUFFICIENT_RESOURCES);
+    } else {
+      nas_ctx->activate_ims_path();
+    }
+  }
+  return true;
+}
+
+bool s1ap_ctx_mngmt_proc::handle_ue_context_release_request(const asn1::s1ap::ue_context_release_request_s& ue_rel,
+                                                            struct sctp_sndrcvinfo*                         enb_sri)
+{
+  uint32_t mme_ue_s1ap_id = ue_rel->mme_ue_s1ap_id.value.value;
+  m_logger.info("Received UE Context Release Request. MME-UE S1AP Id: %d", mme_ue_s1ap_id);
+  srsran::console("Received UE Context Release Request. MME-UE S1AP Id %d\n", mme_ue_s1ap_id);
+
+  nas* nas_ctx = m_s1ap->find_nas_ctx_from_mme_ue_s1ap_id(mme_ue_s1ap_id);
+  if (nas_ctx == nullptr) {
+    m_logger.info("No UE context to release found. MME-UE S1AP Id: %d", mme_ue_s1ap_id);
+    srsran::console("No UE context to release found. MME-UE S1AP Id: %d\n", mme_ue_s1ap_id);
+    return false;
+  }
+
+  if (nas_ctx->m_ecm_ctx.mme_ue_s1ap_id != mme_ue_s1ap_id ||
+      nas_ctx->m_ecm_ctx.enb_ue_s1ap_id != ue_rel->enb_ue_s1ap_id.value.value ||
+      nas_ctx->m_ecm_ctx.enb_sri.sinfo_assoc_id != enb_sri->sinfo_assoc_id) {
+    m_logger.info("Ignoring release request for a previous UE context. MME-UE S1AP Id: %d", mme_ue_s1ap_id);
+    return false;
+  }
+  return send_ue_context_release_command(nas_ctx);
+}
+
+bool s1ap_ctx_mngmt_proc::send_ue_context_release_command(nas* nas_ctx)
+{
+  emm_ctx_t* emm_ctx = &nas_ctx->m_emm_ctx;
+  ecm_ctx_t* ecm_ctx = &nas_ctx->m_ecm_ctx;
+
+  if (ecm_ctx->mme_ue_s1ap_id == 0) {
+    m_logger.error("Cannot send UE Context Release Command without S1AP identifiers");
+    return false;
+  }
+
+  // Detect weather there are active E-RABs
+  bool active_erabs = false;
+  for (esm_ctx_t& esm_ctx : nas_ctx->m_esm_ctx) {
+    if (esm_ctx.state != ERAB_DEACTIVATED) {
+      active_erabs = true;
+      break;
+    }
+  }
+
+  // On some circumstances, such as the NAS Detach, the UE context has already been cleared from
+  // the SPGW. In such cases, there is no need to send the GTP-C Release Access Bearers Request.
+  if (ecm_ctx->state == ECM_STATE_CONNECTED && active_erabs) {
+    // There are active E-RABs, send release access mearers request
+    srsran::console("There are active E-RABs, send release access bearers request\n");
+    m_logger.info("There are active E-RABs, send release access bearers request");
+
+    // The handle_release_access_bearers_response function will make sure to mark E-RABS DEACTIVATED
+    // It will release the UEs downstream S1-u and keep the upstream S1-U connection active.
+    m_mme_gtpc->send_release_access_bearers_request(emm_ctx->imsi);
+  }
+
+  // Mark ECM state as IDLE and de-activate E-RABs
+  auto& ims = nas_ctx->m_esm_ctx[ims_bearer_id];
+  if (ims.pti != 0 && !ims.nas_accepted) {
+    nas_ctx->finish_ims_setup();
+    m_mme_gtpc->send_delete_ims_session(emm_ctx->imsi);
+    ims = {};
+  }
+  ecm_ctx->state = ECM_STATE_IDLE;
+  for (esm_ctx_t& esm_ctx : nas_ctx->m_esm_ctx) {
+    esm_ctx.state = ERAB_DEACTIVATED;
+    esm_ctx.modify_pending = false;
+  }
+
+  // Prepare reply PDU
+  s1ap_pdu_t tx_pdu;
+  tx_pdu.set_init_msg().load_info_obj(ASN1_S1AP_ID_UE_CONTEXT_RELEASE);
+
+  asn1::s1ap::ue_context_release_cmd_s& ctx_rel_cmd = tx_pdu.init_msg().value.ue_context_release_cmd();
+  ctx_rel_cmd->ue_s1ap_ids.value.set(asn1::s1ap::ue_s1ap_ids_c::types_opts::ue_s1ap_id_pair);
+  ctx_rel_cmd->ue_s1ap_ids.value.ue_s1ap_id_pair().mme_ue_s1ap_id = nas_ctx->m_ecm_ctx.mme_ue_s1ap_id;
+  ctx_rel_cmd->ue_s1ap_ids.value.ue_s1ap_id_pair().enb_ue_s1ap_id = nas_ctx->m_ecm_ctx.enb_ue_s1ap_id;
+
+  ctx_rel_cmd->cause.value.set(asn1::s1ap::cause_c::types_opts::nas);
+  ctx_rel_cmd->cause.value.nas().value = asn1::s1ap::cause_nas_opts::options::normal_release;
+
+  // Send Reply to eNB
+  if (!m_s1ap->s1ap_tx_pdu(tx_pdu, &nas_ctx->m_ecm_ctx.enb_sri)) {
+    m_logger.error("Error sending UE Context Release Command.");
+    return false;
+  }
+
+  return true;
+}
+
+bool s1ap_ctx_mngmt_proc::handle_ue_context_release_complete(const asn1::s1ap::ue_context_release_complete_s& rel_comp)
+{
+  uint32_t mme_ue_s1ap_id = rel_comp->mme_ue_s1ap_id.value.value;
+  m_logger.info("Received UE Context Release Complete. MME-UE S1AP Id: %d", mme_ue_s1ap_id);
+  srsran::console("Received UE Context Release Complete. MME-UE S1AP Id %d\n", mme_ue_s1ap_id);
+
+  nas* nas_ctx = m_s1ap->find_nas_ctx_from_mme_ue_s1ap_id(mme_ue_s1ap_id);
+  if (nas_ctx == nullptr || nas_ctx->m_ecm_ctx.mme_ue_s1ap_id != mme_ue_s1ap_id ||
+      nas_ctx->m_ecm_ctx.enb_ue_s1ap_id != rel_comp->enb_ue_s1ap_id.value.value) {
+    m_logger.info("No UE context to release found. MME-UE S1AP Id: %d", mme_ue_s1ap_id);
+    srsran::console("No UE context to release found. MME-UE S1AP Id: %d\n", mme_ue_s1ap_id);
+    return false;
+  }
+
+  // Delete UE context
+  m_s1ap->release_ue_ecm_ctx(mme_ue_s1ap_id);
+  m_logger.info("UE Context Release Completed.");
+  srsran::console("UE Context Release Completed.\n");
+  return true;
+}
+} // namespace srsepc

@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.18)
+project(LabLTE VERSION 1.0.0 LANGUAGES CXX RC)
+
+add_executable(LabLTE WIN32 main.cpp station.cpp local_check.cpp ../LabSIM/card.cpp resources.rc)
+target_compile_features(LabLTE PRIVATE cxx_std_17)
+target_compile_definitions(LabLTE PRIVATE UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
+target_link_libraries(LabLTE PRIVATE advapi32 comctl32 comdlg32 gdi32 iphlpapi ole32 setupapi shell32 uuid winscard ws2_32)
+if(MINGW)
+    target_compile_options(LabLTE PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_options(LabLTE PRIVATE -municode -static)
+endif()

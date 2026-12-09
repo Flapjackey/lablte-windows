@@ -1,0 +1,61 @@
+// SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#ifndef SRSEPC_S1AP_COMMON_H
+#define SRSEPC_S1AP_COMMON_H
+
+#include "srsran/asn1/gtpc_ies.h"
+#include "srsran/asn1/liblte_mme.h"
+#include "srsran/asn1/s1ap.h"
+#include "srsran/common/security.h"
+#include "srsran/support/sctp_headers.h"
+#include <string.h>
+
+namespace srsepc {
+
+static const uint8_t MAX_TA    = 255; // Maximum TA supported
+static const uint8_t MAX_BPLMN = 6;   // Maximum broadcasted PLMNs per TAC
+
+typedef struct {
+  uint8_t                             mme_code;
+  uint16_t                            mme_group;
+  uint16_t                            tac;          // 16-bit tac
+  uint16_t                            mcc;          // BCD-coded with 0xF filler
+  uint16_t                            mnc;          // BCD-coded with 0xF filler
+  uint16_t                            paging_timer; // Paging timer in sec (T3413)
+  uint16_t                            tau_minutes = 30; // Periodic TAU timer (T3412)
+  std::string                         mme_bind_addr;
+  std::string                         mme_name;
+  std::string                         dns_addr;
+  std::string                         full_net_name;
+  std::string                         short_net_name;
+  bool                                send_emm_information = true;
+  std::string                         mme_apn;
+  uint32_t                            ims_pcscf_ipv4 = 0; // Network byte order; zero disables the IMS APN.
+  uint64_t                            ims_lab_vops_probe_imsi = 0;
+  bool                                lab_vops_compatibility = false;
+  bool                                pcap_enable;
+  std::string                         pcap_filename;
+  srsran::CIPHERING_ALGORITHM_ID_ENUM encryption_algo;
+  srsran::INTEGRITY_ALGORITHM_ID_ENUM integrity_algo;
+  bool                                request_imeisv;
+  uint16_t                            lac;
+} s1ap_args_t;
+
+typedef struct {
+  bool                                                enb_name_present;
+  uint32_t                                            enb_id;
+  std::string                                         enb_name;
+  uint16_t                                            mcc, mnc;
+  uint32_t                                            plmn;
+  uint8_t                                             nof_supported_ta;
+  std::array<uint16_t, MAX_TA>                        tacs;
+  std::array<uint16_t, MAX_BPLMN>                     nof_supported_bplmns;
+  std::array<std::array<uint32_t, MAX_BPLMN>, MAX_TA> bplmns;
+  asn1::s1ap::paging_drx_opts                         drx;
+  struct sctp_sndrcvinfo                              sri;
+} enb_ctx_t;
+
+} // namespace srsepc
+
+#endif // SRSEPC_S1AP_COMMON_H

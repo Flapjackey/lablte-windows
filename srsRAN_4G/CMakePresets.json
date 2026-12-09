@@ -1,0 +1,174 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "windows-phy",
+      "displayName": "Windows x64 LTE PHY (MinGW UCRT64)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-phy",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "environment": {
+        "PATH": "$penv{LABLTE_TOOLCHAIN}/bin;$penv{PATH}"
+      },
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "gcc",
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_BUILD_TYPE": "Release",
+        "FFTW3F_INCLUDE_DIR": "$penv{LABLTE_DEPS}/include",
+        "FFTW3F_LIBRARY": "$penv{LABLTE_DEPS}/lib/libfftw3f.a",
+        "GCC_ARCH": "x86-64",
+        "ENABLE_PHY_ONLY": "ON",
+        "ENABLE_GUI": "OFF",
+        "ENABLE_UHD": "OFF",
+        "ENABLE_ZEROMQ": "OFF",
+        "ENABLE_BLADERF": "OFF",
+        "ENABLE_SOAPYSDR": "OFF",
+        "ENABLE_SKIQ": "OFF",
+        "ENABLE_HARDSIM": "OFF",
+        "ENABLE_AVX": "OFF",
+        "ENABLE_AVX2": "OFF",
+        "ENABLE_AVX512": "OFF",
+        "ENABLE_FMA": "OFF",
+        "ENABLE_WERROR": "OFF"
+      }
+    },
+    {
+      "name": "windows-epc-components",
+      "inherits": "windows-phy",
+      "displayName": "Windows x64 EPC component checks (MinGW UCRT64)",
+      "binaryDir": "${sourceDir}/build/windows-epc-components",
+      "environment": {
+        "PATH": "$penv{LABLTE_DEPS}/bin;$penv{LABLTE_TOOLCHAIN}/bin;$penv{PATH}"
+      },
+      "cacheVariables": {
+        "ENABLE_PHY_ONLY": "OFF",
+        "ENABLE_EPC_COMPONENT_TESTS": "ON",
+        "PKG_CONFIG_EXECUTABLE": "$penv{LABLTE_DEPS}/bin/pkgconf.exe",
+        "MBEDTLS_INCLUDE_DIRS": "$penv{LABLTE_DEPS}/include",
+        "MBEDTLS_LIBRARIES": "$penv{LABLTE_DEPS}/lib/libmbedcrypto.dll.a",
+        "WINTUN_INCLUDE_DIR": "$penv{LABLTE_WINTUN}/include",
+        "WINTUN_DLL": "$penv{LABLTE_WINTUN}/bin/amd64/wintun.dll",
+        "CMAKE_PREFIX_PATH": "$penv{LABLTE_DEPS};$penv{LABLTE_TOOLCHAIN}"
+      }
+    },
+    {
+      "name": "windows-epc",
+      "inherits": "windows-epc-components",
+      "displayName": "Windows x64 srsEPC (MinGW UCRT64)",
+      "binaryDir": "${sourceDir}/build/windows-epc",
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "$penv{LABLTE_DEPS}",
+        "ENABLE_EPC_COMPONENT_TESTS": "OFF",
+        "ENABLE_SRSUE": "OFF",
+        "ENABLE_SRSENB": "OFF",
+        "ENABLE_SRSEPC": "ON"
+      }
+    },
+    {
+      "name": "windows-lte",
+      "inherits": "windows-epc",
+      "displayName": "Windows x64 LTE eNB and EPC (UHD)",
+      "binaryDir": "${sourceDir}/build/windows-enb-probe",
+      "environment": {
+        "PATH": "$penv{LABLTE_DEPS}/bin;$penv{LABLTE_TOOLCHAIN}/bin;$penv{PATH}"
+      },
+      "cacheVariables": {
+        "ENABLE_SRSENB": "ON",
+        "ENABLE_UHD": "ON",
+        "ENABLE_RF_PLUGINS": "OFF",
+        "UHD_INCLUDE_DIRS": "$penv{LABLTE_DEPS}/include",
+        "UHD_LIBRARIES": "$penv{LABLTE_DEPS}/lib/libuhd.dll.a"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-phy",
+      "configurePreset": "windows-phy",
+      "targets": [
+        "pbch_test",
+        "sync_test",
+        "ofdm_test",
+        "prach_test",
+        "prach_test_multi",
+        "pdsch_test",
+        "pusch_test"
+      ]
+    },
+    {
+      "name": "windows-epc-components",
+      "configurePreset": "windows-epc-components",
+      "targets": [
+        "epc_hss_test",
+        "epc_sms_codec_test",
+        "epc_nas_codec_test",
+        "epc_nas_timer_test",
+        "epc_s1ap_codec_test",
+        "epc_s1ap_sctp_test",
+        "epc_s11_test",
+        "epc_test_f12345",
+        "epc_test_security_kdf",
+        "epc_test_eia1",
+        "epc_test_eia3",
+        "epc_test_eea1",
+        "epc_test_eea2",
+        "epc_test_eea3",
+        "windows_s1_setup_smoke"
+      ]
+    },
+    {
+      "name": "windows-epc",
+      "configurePreset": "windows-epc",
+      "targets": [
+        "srsepc"
+      ]
+    },
+    {
+      "name": "windows-lte",
+      "configurePreset": "windows-lte",
+      "targets": [
+        "srsenb",
+        "srsepc"
+      ]
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "windows-phy",
+      "configurePreset": "windows-phy",
+      "filter": {
+        "include": {
+          "name": "^(pbch_test_|sync_test_|ofdm_|prach_test($|_)|pdsch_test_|pusch_test($|_))"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 30,
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "windows-epc-components",
+      "configurePreset": "windows-epc-components",
+      "filter": {
+        "include": {
+          "name": "^epc_"
+        }
+      },
+      "output": {
+        "outputOnFailure": true,
+        "verbosity": "verbose"
+      },
+      "execution": {
+        "timeout": 30,
+        "noTestsAction": "error"
+      }
+    }
+  ]
+}

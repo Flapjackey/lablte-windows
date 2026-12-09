@@ -1,0 +1,53 @@
+// SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#include "srsran/support/signal_handler.h"
+#include "srsran/support/emergency_handlers.h"
+#include <atomic>
+#include <csignal>
+#include <cstdio>
+#include <unistd.h>
+
+#ifndef SRSRAN_TERM_TIMEOUT_S
+#define SRSRAN_TERM_TIMEOUT_S (5)
+#endif
+
+/// Handler called after the user interrupts the program.
+static std::atomic<srsran_signal_hanlder> user_handler;
+
+static void srsran_signal_handler(int signal)
+{
+  switch (signal) {
+#ifndef _WIN32
+    case SIGALRM:
+      fprintf(stderr, "Couldn't stop after %ds. Forcing exit.\n", SRSRAN_TERM_TIMEOUT_S);
+      execute_emergency_cleanup_handlers();
+      raise(SIGKILL);
+#endif
+    default:
+      // all other registered signals try to stop the app gracefully
+      // Call the user handler if present and remove it so that further signals are treated by the default handler.
+      if (auto handler = user_handler.exchange(nullptr)) {
+        handler();
+      } else {
+        return;
+      }
+      fprintf(stdout, "Stopping ..\n");
+#ifndef _WIN32
+      alarm(SRSRAN_TERM_TIMEOUT_S);
+#endif
+      break;
+  }
+}
+
+void srsran_register_signal_handler(srsran_signal_hanlder handler)
+{
+  user_handler.store(handler);
+
+  signal(SIGINT, srsran_signal_handler);
+  signal(SIGTERM, srsran_signal_handler);
+#ifndef _WIN32
+  signal(SIGHUP, srsran_signal_handler);
+  signal(SIGALRM, srsran_signal_handler);
+#endif
+}

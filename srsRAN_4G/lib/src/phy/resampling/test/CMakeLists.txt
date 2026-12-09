@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+########################################################################
+# RESAMPLING TEST  
+########################################################################
+
+add_executable(resample_arb_test resample_arb_test.c)
+target_link_libraries(resample_arb_test srsran_phy)
+
+add_executable(resample_arb_bench resample_arb_bench.c)
+target_link_libraries(resample_arb_bench srsran_phy)
+
+add_test(resample resample_arb_test)
+
+########################################################################
+# FFT based interpolate/decimate
+########################################################################
+add_executable(resampler_test resampler_test.c)
+target_link_libraries(resampler_test srsran_phy)
+
+add_test(resampler_test_2 resampler_test -s 1920 -r 2 -f 2)
+add_test(resampler_test_3 resampler_test -s 1920 -r 2 -f 3)
+add_test(resampler_test_6 resampler_test -s 1920 -r 2 -f 6)
+add_test(resampler_test_8 resampler_test -s 1920 -r 2 -f 8)
+add_test(resampler_test_12 resampler_test -s 1920 -r 2 -f 12)
+add_test(resampler_test_16 resampler_test -s 1920 -r 2 -f 16)
+

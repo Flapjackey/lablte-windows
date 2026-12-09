@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+add_subdirectory(mme)
+add_subdirectory(hss)
+add_subdirectory(spgw)
+add_subdirectory(mbms-gw)
+
+# Link libstdc++ and libgcc
+if(BUILD_STATIC)
+  set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static-libstdc++ -static-libgcc")
+endif(BUILD_STATIC)
+
+
+if (RPATH)
+  SET(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
+endif (RPATH)
+
+
+add_executable(srsepc main.cc)
+target_link_libraries( srsepc  srsepc_mme
+                               srsepc_hss
+                               srsepc_sgw
+                               s1ap_asn1
+                               srsran_gtpu
+                               srsran_asn1
+                               srsran_common
+                               srslog
+                               support
+                               ${CMAKE_THREAD_LIBS_INIT}
+                               ${Boost_LIBRARIES}
+                               ${SEC_LIBRARIES}
+                               ${LIBCONFIGPP_LIBRARIES}
+                               ${SCTP_LIBRARIES})
+
+if(WIN32)
+  target_link_libraries(srsepc ws2_32)
+  find_file(WINTUN_DLL NAMES wintun.dll HINTS "${CMAKE_SOURCE_DIR}/build/windows-deps/wintun/wintun/bin/amd64")
+  if(WINTUN_DLL)
+    add_custom_command(TARGET srsepc POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WINTUN_DLL}" "$<TARGET_FILE_DIR:srsepc>")
+  endif()
+endif()
+
+add_executable(srsmbms mbms-gw/main.cc )
+target_link_libraries(srsmbms   srsepc_mbms_gw
+                                srsran_asn1
+                                srsran_gtpu
+                                srsran_common
+                                srslog
+                                ${CMAKE_THREAD_LIBS_INIT}
+                                ${Boost_LIBRARIES}
+                                ${SEC_LIBRARIES}
+                                ${LIBCONFIGPP_LIBRARIES}
+                                ${SCTP_LIBRARIES})
+if (RPATH)
+  set_target_properties(srsepc PROPERTIES INSTALL_RPATH ".")
+  set_target_properties(srsmbms PROPERTIES INSTALL_RPATH ".")
+endif (RPATH)
+
+########################################################################
+# Option to run command after build (useful for remote builds)
+########################################################################
+if (NOT ${BUILDEPC_CMD} STREQUAL "")
+  message(STATUS "Added custom post-build-EPC command: ${BUILDENB_CMD}")
+  add_custom_command(TARGET srsenb POST_BUILD COMMAND ${BUILDENB_CMD})
+else(NOT ${BUILDEPC_CMD} STREQUAL "")
+  message(STATUS "No post-build-EPC command defined")
+endif (NOT ${BUILDEPC_CMD} STREQUAL "")
+
+install(TARGETS srsepc DESTINATION ${RUNTIME_DIR} OPTIONAL)
+install(TARGETS srsmbms DESTINATION ${RUNTIME_DIR} OPTIONAL)

@@ -1,0 +1,52 @@
+// SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#ifndef SRSENB_TXRX_H
+#define SRSENB_TXRX_H
+
+#include "phy_common.h"
+#include "prach_worker.h"
+#include "srsenb/hdr/phy/lte/worker_pool.h"
+#include "srsenb/hdr/phy/nr/worker_pool.h"
+#include "srsran/config.h"
+#include "srsran/interfaces/enb_time_interface.h"
+#include "srsran/phy/channel/channel.h"
+#include "srsran/radio/radio.h"
+#include <atomic>
+
+namespace srsenb {
+
+class txrx final : public srsran::thread
+{
+public:
+  txrx(srslog::basic_logger& logger);
+  bool init(enb_time_interface*          enb_,
+            srsran::radio_interface_phy* radio_handler,
+            lte::worker_pool*            lte_workers_,
+            phy_common*                  worker_com,
+            prach_worker_pool*           prach_,
+            uint32_t                     prio);
+  bool set_nr_workers(nr::worker_pool* nr_workers_);
+  void stop();
+
+private:
+  void run_thread() override;
+
+  enb_time_interface*          enb     = nullptr;
+  srsran::radio_interface_phy* radio_h = nullptr;
+  srslog::basic_logger&        logger;
+  lte::worker_pool*            lte_workers = nullptr;
+  nr::worker_pool*             nr_workers  = nullptr;
+  prach_worker_pool*           prach       = nullptr;
+  phy_common*                  worker_com  = nullptr;
+  srsran::channel_ptr          ul_channel  = nullptr;
+
+  // Main system TTI counter
+  uint32_t tti = 0;
+
+  std::atomic<bool> running;
+};
+
+} // namespace srsenb
+
+#endif // SRSENB_TXRX_H

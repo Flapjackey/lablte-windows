@@ -1,0 +1,33 @@
+// SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#ifndef SRSENB_LTE_WORKER_POOL_H
+#define SRSENB_LTE_WORKER_POOL_H
+
+#include "sf_worker.h"
+#include "srsran/common/thread_pool.h"
+
+namespace srsenb {
+namespace lte {
+
+class worker_pool
+{
+  srsran::thread_pool                      pool;
+  std::vector<std::unique_ptr<sf_worker> > workers;
+
+public:
+  sf_worker* operator[](std::size_t pos) { return workers.at(pos).get(); }
+  uint32_t   get_nof_workers() { return (uint32_t)workers.size(); }
+
+  worker_pool(uint32_t max_workers);
+  bool       init(const phy_args_t& args, phy_common* common, srslog::sink& log_sink, int prio);
+  sf_worker* wait_worker(uint32_t tti);
+  sf_worker* wait_worker_id(uint32_t id);
+  void       start_worker(sf_worker* w);
+  void       stop();
+};
+
+} // namespace lte
+} // namespace srsenb
+
+#endif // SRSENB_LTE_WORKER_POOL_H
