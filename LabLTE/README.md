@@ -50,6 +50,19 @@ eNB работает с приоритетом Windows AboveNormal, как в п
 
 На вкладке **CMAS / PWS** кнопка **Запустить тест** проверяет кодек, виртуальную очередь, буфер RRC и метаданные MAC. Журнал виден в окне и сохраняется в `%LOCALAPPDATA%\LabLTE\pws-tests`. Отдельный `engine\lablte_phy_text_test.exe` проверяет CRC и содержимое тестового блока PDSCH в памяти. Для этих проверок достаточно ПК с Windows.
 
+Поле **Страна для справки** выбирает официальную документацию и добавляет код страны и название службы в журнал прогона. Офлайн-тесты используют одинаковые синтетические данные для всех стран.
+
+После подключения к OsmoCBC-Windows через вкладку **Связь оповещений** его панель может запускать полный набор офлайн-проверок LabLTE, включая PHY. Страна выбирается в панели OsmoCBC и отображается в журнале LabLTE. Панель получает итоговый статус, а подробный журнал остаётся на ПК с LabLTE. Для полного набора в папке `engine` нужны `lablte_pws_selftest.exe` и `lablte_phy_text_test.exe` из новой сборки.
+
+| Страна | Национальная система и документация |
+| --- | --- |
+| Германия | [DE-Alert · BBK](https://www.bbk.bund.de/DE/Warnung-Vorsorge/Warnung-in-Deutschland/So-werden-Sie-gewarnt/Cell-Broadcast/cell-broadcast_node.html) |
+| Нидерланды | [NL-Alert](https://www.nl-alert.nl/english) |
+| Франция | [FR-Alert · Министерство внутренних дел](https://www.interieur.gouv.fr/actualites/actualites-du-ministere/tout-savoir-sur-dispositif-national-fr-alert) |
+| Испания | [ES-Alert · Protección Civil](https://www.proteccioncivil.es/coordinacion/redes/ran/public-warning-system) |
+| Италия | [IT-alert](https://www.it-alert.gov.it/en/how-it-works/) |
+| Великобритания | [UK Emergency Alerts · GOV.UK](https://www.gov.uk/alerts/how-alerts-work) |
+
 ## Сборка
 
 `Build-Release.ps1` собирает приложение и ядро из исходников, проверяет запуск CLI и создаёт ZIP с контрольной суммой. Подготовка зависимостей описана в `BUILD.md`. USB-драйвер B210 устанавливается отдельно.

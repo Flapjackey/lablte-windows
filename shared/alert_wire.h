@@ -6,6 +6,7 @@
 #include <bcrypt.h>
 
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -19,8 +20,28 @@ inline constexpr unsigned nonce_size = 12;
 inline constexpr unsigned tag_size = 16;
 inline constexpr unsigned overhead = nonce_size + tag_size;
 inline constexpr unsigned max_text = 3000;
+inline constexpr unsigned max_frame_text = max_text + 64;
 inline constexpr std::string_view request_aad = "LabLTE alert poll v1";
 inline constexpr std::string_view event_request_aad = "LabLTE alert poll v2";
+inline constexpr std::string_view diagnostics_request_aad = "LabLTE alert poll v3";
+
+inline std::string_view take_field(std::string_view& text)
+{
+    const auto end = text.find('\n');
+    if (end == text.npos) return {};
+    const auto field = text.substr(0, end);
+    text.remove_prefix(end + 1);
+    return field;
+}
+
+template <typename Number>
+bool parse_number(std::string_view text, Number& number)
+{
+    if (text.empty()) return false;
+    const auto end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, number);
+    return parsed.ec == std::errc{} && parsed.ptr == end;
+}
 
 struct Key {
     std::array<unsigned char, 32> bytes{};
@@ -120,7 +141,7 @@ public:
 
     std::optional<std::string> open(std::string_view frame, std::string_view aad) const
     {
-        if (frame.size() <= overhead || frame.size() > overhead + max_text + 1) return {};
+        if (frame.size() <= overhead || frame.size() > overhead + max_frame_text) return {};
         std::string text(frame.size() - overhead, '\0');
         auto auth = parameters(frame, aad);
         ULONG written{};

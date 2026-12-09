@@ -1,6 +1,7 @@
 #include "station.h"
 #include "alert_link.h"
 #include "pws_selftest.h"
+#include "pws_reference.h"
 #include <memory>
 #include "language.h"
 #include "../LabSIM/card.h"
@@ -38,12 +39,19 @@ constexpr auto terminal = RGB(43, 42, 34);
 enum Control {
     start = 100, stop, restart, users_tab, logs_tab, settings_tab, autorun, open_logs, elevate,
     add_user, read_card, edit_user, import_users, send_sms, save_user, cancel_user, save_settings,
-    chats_tab, chat_send, alert_all, alerts_tab, alert_connect, pws_test, pws_run, pws_cancel,
+    chats_tab, chat_send, alert_all, alerts_tab, alert_connect, pws_test, pws_run, pws_cancel, pws_docs,
     message_edit, subscriber_list, log_edit, plmn_edit, earfcn_edit, band_combo,
     tx_slider, rx_slider, width_slider, language_combo, internet_check,
-    chat_list, chat_history, chat_compose, alert_list, alert_host, alert_key, alert_text, pws_input, pws_output, first_field = 250
+    chat_list, chat_history, chat_compose, alert_list, alert_host, alert_key, alert_text, pws_input, pws_output, pws_country,
+    first_field = 250
 };
 enum class Page { users, logs, settings, editor, chats, alerts, pws };
+
+const offline_pws::Reference& selected_pws_reference(HWND combo)
+{
+    const auto index = static_cast<size_t>(SendMessageW(combo, CB_GETCURSEL, 0, 0));
+    return offline_pws::references[index < offline_pws::references.size() ? index : 0];
+}
 
 struct Caption {
     int id;
@@ -177,7 +185,9 @@ struct App {
     ULONGLONG next_alert_poll = 0;
     std::shared_ptr<std::atomic_bool> pws_cancel_token;
     std::future<PwsSelftestResult> pending_pws;
-    void start_pws();
+    std::uint64_t remote_pws_job{};
+    DiagnosticReport diagnostic_report;
+    void start_pws(const offline_pws::Reference& reference, bool remote = false);
     void poll_pws();
 
     int px(int value) const { return MulDiv(value, dpi, 96); }
@@ -264,6 +274,8 @@ void App::init()
     button(pws_test, L"CMAS / PWS", L"CMAS / PWS");
     button(pws_run, L"Запустить тест", L"Run test");
     button(pws_cancel, L"Отменить тест", L"Cancel test");
+    button(pws_docs, L"Официальная справка", L"Official documentation");
+    make(pws_country, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL);
     make(pws_input, L"EDIT", L"Учебная проверка: шторм", ES_AUTOHSCROLL, WS_EX_CLIENTEDGE);
     SendMessageW(c(pws_input), EM_SETLIMITTEXT, 300, 0);
     make(pws_output, L"EDIT", L"NO RF / NO UHD / OFFLINE", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, WS_EX_CLIENTEDGE);
@@ -390,6 +402,14 @@ void App::apply_language()
         SendMessageW(band, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
     }
     SendMessageW(band, CB_SETCURSEL, selected == CB_ERR ? 0 : selected, 0);
+    const auto country = c(pws_country);
+    const auto country_index = SendMessageW(country, CB_GETCURSEL, 0, 0);
+    SendMessageW(country, CB_RESETCONTENT, 0, 0);
+    for (const auto& reference : offline_pws::references) {
+        const auto label = wide(std::string(tr(reference.russian, reference.english)) + " · " + std::string(reference.system));
+        SendMessageW(country, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+    }
+    SendMessageW(country, CB_SETCURSEL, country_index == CB_ERR ? 0 : country_index, 0);
     load_chat_choices();
     show_chat();
     render_alert_link();
@@ -434,10 +454,12 @@ void App::layout()
     place(elevate, 22, 298, 180, 36, !admin);
     place(pws_test, 22, 345, 180, 37);
     const bool pws_page = page == Page::pws;
-    place(pws_input, left, 184, content, 32, pws_page);
-    place(pws_run, left, 230, 160, 36, pws_page);
-    place(pws_cancel, left + 172, 230, 160, 36, pws_page);
-    place(pws_output, left, 304, content, std::max(80, height - 335), pws_page);
+    place(pws_country, left, 175, 375, 195, pws_page);
+    place(pws_docs, left + 387, 173, 206, 33, pws_page);
+    place(pws_input, left, 245, content, 32, pws_page);
+    place(pws_run, left, 290, 160, 36, pws_page);
+    place(pws_cancel, left + 172, 290, 160, 36, pws_page);
+    place(pws_output, left, 365, content, std::max(80, height - 396), pws_page);
     place(autorun, 22, height - 108, 180, 35);
     place(open_logs, 22, height - 67, 180, 35);
     place(users_tab, left, 93, 120, 34);
@@ -561,8 +583,9 @@ void App::paint()
         label(478, 150, alert ? tr(L"811 · Получатели рассылки", L"811 · Broadcast recipients") : tr(L"Номер ПК  09051945", L"PC number  09051945"), body, muted);
         label(width - 173, height - 53, std::to_wstring(GetWindowTextLengthW(c(chat_compose))) + L" / 70", mono, muted);
     } else if (page == Page::pws) {
-        label(253, 148, tr(L"Учебный текст для модели очереди", L"Test text for the queue model"), body, ink);
-        label(253, 278, tr(L"Офлайн-проверки кодека, очереди, RRC и MAC", L"Offline codec, queue, RRC and MAC checks"), body, ink);
+        label(253, 148, tr(L"Страна для справки", L"Country reference"), body, ink);
+        label(253, 219, tr(L"Учебный текст для модели очереди", L"Test text for the queue model"), body, ink);
+        label(253, 339, tr(L"Офлайн-проверки кодека, очереди, RRC и MAC", L"Offline codec, queue, RRC and MAC checks"), body, ink);
     } else if (page == Page::alerts) {
         label(253, 148, tr(L"IP или имя ПК с OsmoCBC · TCP 12346", L"OsmoCBC address or hostname · TCP 12346"), body, ink);
         label(253, 213, tr(L"Ключ подключения из OsmoCBC", L"Connection key from OsmoCBC"), body, ink);
@@ -1004,7 +1027,15 @@ void App::action(int id)
         case alerts_tab: show(Page::alerts); break;
         case alert_connect: toggle_alert_link(); break;
         case pws_test: show(Page::pws); break;
-        case pws_run: start_pws(); break;
+        case pws_run: start_pws(selected_pws_reference(c(pws_country))); break;
+        case pws_docs: {
+            const auto url = wide(selected_pws_reference(c(pws_country)).url);
+            if (reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+                throw std::runtime_error(tr("Не удалось открыть справку в браузере.",
+                                            "Could not open the documentation in a browser."));
+            }
+            break;
+        }
         case pws_cancel:
             if (pws_cancel_token) pws_cancel_token->store(true);
             EnableWindow(c(pws_cancel), FALSE);
@@ -1131,6 +1162,8 @@ void App::toggle_alert_link()
 {
     if (alert_endpoint) {
         alert_endpoint.reset();
+        remote_pws_job = 0;
+        diagnostic_report = {};
         current_alert = {AlertState::offline, {}};
         render_alert_link();
         return;
@@ -1141,7 +1174,7 @@ void App::toggle_alert_link()
         throw std::runtime_error(tr("Введите IPv4-адрес или имя ПК с OsmoCBC.", "Enter the IPv4 address or hostname of OsmoCBC."));
     const auto key = alert_wire::decode_key(utf8(text(c(alert_key))));
     if (!key) throw std::runtime_error(tr("Вставьте 64 символа ключа из OsmoCBC.", "Paste the 64-character key from OsmoCBC."));
-    alert_endpoint = AlertEndpoint{std::move(host), *key};
+    alert_endpoint = AlertEndpoint{std::move(host), *key, alert_wire::encode_key(alert_wire::random_key()).substr(0, 16)};
     current_alert = {AlertState::connecting, {}};
     next_alert_poll = 0;
     render_alert_link();
@@ -1157,6 +1190,16 @@ void App::poll_alert_link()
         if (alert_endpoint) {
             const auto delay = result.state == AlertState::connected ? 2000 : 4000;
             next_alert_poll = GetTickCount64() + delay;
+            if (result.reference && result.job > diagnostic_report.job && !pending_pws.valid()) {
+                try {
+                    SendMessageW(c(pws_country), CB_SETCURSEL, result.reference - offline_pws::references.data(), 0);
+                    start_pws(*result.reference, true);
+                    remote_pws_job = result.job;
+                } catch (const std::exception& error) {
+                    diagnostic_report = {result.job, 'F'};
+                    station.log(L"[PWS offline] " + wide(error.what()));
+                }
+            }
             if (current_alert.state == result.state && current_alert.text == result.text && current_alert.emission == result.emission) return;
             current_alert = std::move(result);
         }
@@ -1164,29 +1207,29 @@ void App::poll_alert_link()
     }
     if (alert_endpoint && !pending_alert.valid() && GetTickCount64() >= next_alert_poll) {
         next_alert_poll = GetTickCount64() + 4000;
-        pending_alert = std::async(std::launch::async, poll_alert, *alert_endpoint);
+        pending_alert = std::async(std::launch::async, poll_alert, *alert_endpoint, diagnostic_report);
     }
 }
 
-void App::start_pws()
+void App::start_pws(const offline_pws::Reference& reference, bool remote)
 {
     if (pending_pws.valid()) return;
-    const auto message = text(c(pws_input));
+    const auto message = remote ? std::wstring(L"LabLTE offline diagnostics") : text(c(pws_input));
     if (message.empty() || message.size() > 300 || message.find_first_not_of(L" ") == message.npos)
         throw std::runtime_error(tr("Введите тестовый текст длиной от 1 до 300 символов.",
                                     "Enter a test text of 1-300 characters."));
     for (auto ch : message) if (ch < 32 || (ch >= 0xd800 && ch <= 0xdfff))
         throw std::runtime_error(tr("Допустимы только печатные символы UCS-2.",
                                     "Only printable UCS-2 characters are supported."));
-    const auto input = utf8(message);
     const auto install = install_directory(), data = station.data();
     auto token = std::make_shared<std::atomic_bool>(false);
-    pending_pws = std::async(std::launch::async, [install, data, input, token] {
-        return run_pws_selftest(install, data, input, *token);
+    pending_pws = std::async(std::launch::async, [install, data, input = utf8(message), reference, remote, token] {
+        return run_pws_selftest(install, data, input, reference, remote, *token);
     });
     pws_cancel_token = std::move(token);
     SetWindowTextW(c(pws_output), tr(L"Выполняются офлайн-проверки…", L"Running offline checks…"));
     EnableWindow(c(pws_input), FALSE);
+    EnableWindow(c(pws_country), FALSE);
     EnableWindow(c(pws_run), FALSE);
     EnableWindow(c(pws_cancel), TRUE);
 }
@@ -1194,6 +1237,7 @@ void App::start_pws()
 void App::poll_pws()
 {
     if (!pending_pws.valid() || pending_pws.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    char outcome = 'F';
     try {
         const auto result = pending_pws.get();
         auto contents = read(result.log);
@@ -1203,15 +1247,22 @@ void App::poll_pws()
             display += ch;
         }
         SetWindowTextW(c(pws_output), display.c_str());
-        const auto status = result.exit_code == 0 ? L"PASS" : result.exit_code == 125 ? L"CANCELLED" : L"FAIL";
+        outcome = result.exit_code == 0 ? 'P' : result.exit_code == pws_cancelled ? 'C' : 'F';
+        const auto status = outcome == 'P' ? L"PASS" : outcome == 'C' ? L"CANCELLED" : L"FAIL";
         station.log(std::wstring(L"[PWS offline] ") + status + L" | " + result.log.wstring());
     } catch (const std::exception& e) {
         auto error = wide(e.what());
         SetWindowTextW(c(pws_output), error.c_str());
         station.log(L"[PWS offline] FAIL: " + error);
     }
+    if (remote_pws_job) {
+        diagnostic_report = {remote_pws_job, outcome};
+        remote_pws_job = 0;
+        next_alert_poll = 0;
+    }
     pws_cancel_token.reset();
     EnableWindow(c(pws_input), TRUE);
+    EnableWindow(c(pws_country), TRUE);
     EnableWindow(c(pws_run), TRUE);
     EnableWindow(c(pws_cancel), FALSE);
 }

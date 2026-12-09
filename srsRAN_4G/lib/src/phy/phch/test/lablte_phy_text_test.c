@@ -12,9 +12,15 @@ static const uint8_t test_text[] = {0xd0, 0xa2, 0xd0, 0xb5, 0xd1, 0x81, 0xd1, 0x
 
 int main(int argc, char** argv)
 {
-  (void)argv;
-  if (argc != 1) {
-    fprintf(stderr, "This memory-only test accepts no arguments.\n");
+  FILE* errors = stderr;
+  if (argc == 2 && strcmp(argv[1], "--log") == 0) {
+    if (!freopen("phy-text.log", "w", stdout)) {
+      fprintf(stderr, "Could not open phy-text.log.\n");
+      return EXIT_FAILURE;
+    }
+    errors = stdout;
+  } else if (argc != 1) {
+    fprintf(stderr, "Usage: lablte_phy_text_test [--log]\n");
     return EXIT_FAILURE;
   }
 
@@ -42,7 +48,7 @@ int main(int argc, char** argv)
   if (srsran_ra_dl_dci_to_grant(&cell, &sf, SRSRAN_TM1, false, &dci, &cfg.grant) != SRSRAN_SUCCESS ||
       !cfg.grant.tb[0].enabled || cfg.grant.nof_tb != 1 ||
       cfg.grant.tb[0].tbs / 8 < (int)sizeof(test_text)) {
-    fprintf(stderr, "Could not prepare the test transport block.\n");
+    fprintf(errors, "Could not prepare the test transport block.\n");
     goto cleanup;
   }
   const size_t payload_size = cfg.grant.tb[0].tbs / 8;
@@ -52,7 +58,7 @@ int main(int argc, char** argv)
   received[0].payload = srsran_vec_u8_malloc(block_size);
   symbols[0] = srsran_vec_cf_malloc(SRSRAN_NOF_RE(cell));
   if (!payload[0] || !received[0].payload || !symbols[0]) {
-    fprintf(stderr, "Could not allocate the loopback buffers.\n");
+    fprintf(errors, "Could not allocate the loopback buffers.\n");
     goto cleanup;
   }
   memset(symbols[0], 0, SRSRAN_NOF_RE(cell) * sizeof(*symbols[0]));
@@ -68,14 +74,14 @@ int main(int argc, char** argv)
       srsran_pdsch_set_cell(&tx, cell) != SRSRAN_SUCCESS ||
       srsran_pdsch_init_ue(&rx, cell.nof_prb, 1) != SRSRAN_SUCCESS ||
       srsran_pdsch_set_cell(&rx, cell) != SRSRAN_SUCCESS) {
-    fprintf(stderr, "Could not initialise the PDSCH loopback.\n");
+    fprintf(errors, "Could not initialise the PDSCH loopback.\n");
     goto cleanup;
   }
 
   srsran_chest_dl_res_set_identity(&channel);
   cfg.softbuffers.tx[0] = &tx_soft;
   if (srsran_pdsch_encode(&tx, &sf, &cfg, payload, symbols) != SRSRAN_SUCCESS) {
-    fprintf(stderr, "PDSCH encoding failed.\n");
+    fprintf(errors, "PDSCH encoding failed.\n");
     goto cleanup;
   }
   printf("ENCODED %zu bytes\n", payload_size);
@@ -84,7 +90,7 @@ int main(int argc, char** argv)
   cfg.softbuffers.rx[0] = &rx_soft;
   if (srsran_pdsch_decode(&rx, &sf, &cfg, &channel, symbols, received) != SRSRAN_SUCCESS ||
       !received[0].crc || memcmp(payload[0], received[0].payload, payload_size) != 0) {
-    fprintf(stderr, "PDSCH decode, CRC or payload check failed.\n");
+    fprintf(errors, "PDSCH decode, CRC or payload check failed.\n");
     goto cleanup;
   }
   puts("DECODED OK");

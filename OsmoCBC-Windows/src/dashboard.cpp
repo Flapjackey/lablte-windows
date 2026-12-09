@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "dashboard.hpp"
 #include "service.hpp"
+#include "pws_reference.h"
 
 #include <algorithm>
 #include <sstream>
@@ -319,6 +320,24 @@ std::string render_alerts_dashboard()
   </form>
   <p id="alert-result" role="status" hidden></p>
 </section>
+<section class="link-panel" aria-labelledby="diagnostics-heading">
+  <h2 id="diagnostics-heading">Офлайн-диагностика LabLTE</h2>
+  <form id="diagnostics-form">
+    <label for="diagnostics-country">Страна для справки</label>
+    <select id="diagnostics-country">)HTML";
+    for (const auto& reference : offline_pws::references) {
+        html << "<option value=\"" << reference.country << "\" data-url=\"" << reference.url << "\">"
+             << reference.russian << " · " << reference.system << "</option>";
+    }
+    html << R"HTML(</select>
+    <div class="link-actions">
+      <button id="run-diagnostics" class="primary" disabled>Запустить офлайн-проверки</button>
+      <a id="diagnostics-doc" target="_blank" rel="noopener noreferrer">Официальная справка</a>
+    </div>
+  </form>
+  <p id="diagnostics-status" role="status" class="muted"></p>
+  <p id="diagnostics-result" role="status" hidden></p>
+</section>
 </div>
 <script>
 const get = id => document.getElementById(id);
@@ -335,6 +354,15 @@ function render() {
     get('publish-alert').disabled = busy || !state.listening;
     get('emit-alert').disabled = busy || !state.listening;
     get('clear-alert').disabled = busy || !state.alert;
+    const diagnostics = state.diagnostics || {};
+    get('run-diagnostics').disabled = busy || !diagnostics.available;
+    const diagnosticLabels = {queued: 'Ожидает LabLTE', running: 'Передано в LabLTE', pass: 'Проверка пройдена',
+        fail: 'Проверка завершилась с ошибкой', cancelled: 'Проверка отменена', expired: 'LabLTE не вернул результат вовремя'};
+    const diagnosis = diagnosticLabels[diagnostics.status] ||
+        (diagnostics.available ? 'LabLTE готов к проверке' : 'Ожидаю LabLTE с поддержкой офлайн-проверок');
+    const options = [...get('diagnostics-country').options];
+    const country = options.find(option => option.value === diagnostics.country);
+    get('diagnostics-status').textContent = country ? diagnosis + ' · ' + country.textContent : diagnosis;
     get('link-status').textContent = state.listening === undefined ? 'Пульт недоступен' :
         state.connected ? 'LabLTE на связи' : state.listening ? 'Ожидаю LabLTE' : 'Канал закрыт';
     get('key-panel').hidden = !state.listening;
@@ -369,24 +397,25 @@ async function update() {
     render();
 }
 async function command(name, body) {
+    const feedback = name === 'diagnostics' ? get('diagnostics-result') : result;
     busy = true;
     ++updateId;
     render();
-    result.hidden = true;
-    result.removeAttribute('data-error');
+    feedback.hidden = true;
+    feedback.removeAttribute('data-error');
     try {
         const reply = await fetch('/alerts/' + name, {method: 'POST', headers, body: body || '', signal: AbortSignal.timeout(6000)});
         if (!reply.ok) throw new Error(await reply.text());
         if (name === 'publish') draft.value = '';
         if (name === 'publish' || name === 'clear' || name === 'emission') {
-            result.textContent = name === 'emission' ? 'Выброс объявлен.' :
+            feedback.textContent = name === 'emission' ? 'Выброс объявлен.' :
                 name === 'publish' ? 'Оповещение опубликовано.' : 'Оповещение снято.';
-            result.hidden = false;
+            feedback.hidden = false;
         }
     } catch (error) {
-        result.textContent = error.name === 'TimeoutError' ? 'Сервер не ответил вовремя.' : error.message || 'Пульт недоступен.';
-        result.setAttribute('data-error', '');
-        result.hidden = false;
+        feedback.textContent = error.name === 'TimeoutError' ? 'Сервер не ответил вовремя.' : error.message || 'Пульт недоступен.';
+        feedback.setAttribute('data-error', '');
+        feedback.hidden = false;
     }
     await update();
     busy = false;
@@ -402,6 +431,14 @@ get('show-key').onclick = () => {
     if (key.type === 'text') key.select();
 };
 get('alert-form').onsubmit = event => { event.preventDefault(); command('publish', draft.value); };
+get('diagnostics-form').onsubmit = event => {
+    event.preventDefault(); command('diagnostics', get('diagnostics-country').value);
+};
+function showDiagnosticsReference() {
+    get('diagnostics-doc').href = get('diagnostics-country').selectedOptions[0].dataset.url;
+}
+get('diagnostics-country').onchange = showDiagnosticsReference;
+showDiagnosticsReference();
 async function poll() {
     if (!busy) await update();
     setTimeout(poll, 2000);
