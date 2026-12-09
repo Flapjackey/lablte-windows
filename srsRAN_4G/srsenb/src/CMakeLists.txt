@@ -18,6 +18,11 @@ endif (RPATH)
 
 add_library(srsenb_cbs_encoding cbs_encoding/cbs_encoder.cpp)
 
+# LabLTE PWS: offline-only codec verification, not linked to the radio or network stack.
+add_executable(lablte_pws_selftest lablte_pws_selftest.cc)
+set_target_properties(lablte_pws_selftest PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES)
+target_link_libraries(lablte_pws_selftest srsenb_cbs_encoding rrc_asn1 srsran_common srslog ${CMAKE_THREAD_LIBS_INIT})
+
 add_library(enb_cfg_parser STATIC parser.cc enb_cfg_parser.cc)
 target_link_libraries(enb_cfg_parser srsran_common srsgnb_rrc_config_utils srsenb_cbs_encoding ${LIBCONFIGPP_LIBRARIES})
 

@@ -682,3 +682,8 @@ add_executable(pdcch_nr_test pdcch_nr_test.c)
 target_link_libraries(pdcch_nr_test srsran_phy)
 add_nr_test(pdcch_nr_test_non_interleaved pdcch_nr_test)
 add_nr_test(pdcch_nr_test_interleaved pdcch_nr_test -I)
+
+# LabLTE v0.5: standalone in-memory PDSCH regression
+add_executable(lablte_phy_text_test lablte_phy_text_test.c)
+target_link_libraries(lablte_phy_text_test srsran_phy)
+add_lte_test(lablte_phy_text_test lablte_phy_text_test)

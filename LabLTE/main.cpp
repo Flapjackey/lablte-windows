@@ -1,5 +1,7 @@
 #include "station.h"
 #include "alert_link.h"
+#include "pws_selftest.h"
+#include <memory>
 #include "language.h"
 #include "../LabSIM/card.h"
 
@@ -36,12 +38,12 @@ constexpr auto terminal = RGB(43, 42, 34);
 enum Control {
     start = 100, stop, restart, users_tab, logs_tab, settings_tab, autorun, open_logs, elevate,
     add_user, read_card, edit_user, import_users, send_sms, save_user, cancel_user, save_settings,
-    chats_tab, chat_send, alert_all, alerts_tab, alert_connect,
+    chats_tab, chat_send, alert_all, alerts_tab, alert_connect, pws_test, pws_run, pws_cancel,
     message_edit, subscriber_list, log_edit, plmn_edit, earfcn_edit, band_combo,
     tx_slider, rx_slider, width_slider, language_combo, internet_check,
-    chat_list, chat_history, chat_compose, alert_list, alert_host, alert_key, alert_text, first_field = 250
+    chat_list, chat_history, chat_compose, alert_list, alert_host, alert_key, alert_text, pws_input, pws_output, first_field = 250
 };
-enum class Page { users, logs, settings, editor, chats, alerts };
+enum class Page { users, logs, settings, editor, chats, alerts, pws };
 
 struct Caption {
     int id;
@@ -173,6 +175,10 @@ struct App {
     std::future<AlertResult> pending_alert;
     AlertResult current_alert{AlertState::offline, {}};
     ULONGLONG next_alert_poll = 0;
+    std::shared_ptr<std::atomic_bool> pws_cancel_token;
+    std::future<PwsSelftestResult> pending_pws;
+    void start_pws();
+    void poll_pws();
 
     int px(int value) const { return MulDiv(value, dpi, 96); }
     HWND c(int id) const { return controls[id]; }
@@ -210,6 +216,8 @@ struct App {
 
 App::~App()
 {
+    if (pws_cancel_token) pws_cancel_token->store(true);
+    if (pending_pws.valid()) pending_pws.wait();
     for (const auto font : {body, mono, title, brand}) if (font) DeleteObject(font);
     for (const auto brush : {paper_brush, white_brush, terminal_brush}) if (brush) DeleteObject(brush);
 }
@@ -253,6 +261,13 @@ void App::init()
     button(chats_tab, L"Чаты", L"Chats");
     button(alerts_tab, L"Связь оповещений", L"Alert link");
     button(alert_connect, L"Подключить", L"Connect");
+    button(pws_test, L"CMAS / PWS", L"CMAS / PWS");
+    button(pws_run, L"Запустить тест", L"Run test");
+    button(pws_cancel, L"Отменить тест", L"Cancel test");
+    make(pws_input, L"EDIT", L"Учебная проверка: шторм", ES_AUTOHSCROLL, WS_EX_CLIENTEDGE);
+    SendMessageW(c(pws_input), EM_SETLIMITTEXT, 300, 0);
+    make(pws_output, L"EDIT", L"NO RF / NO UHD / OFFLINE", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, WS_EX_CLIENTEDGE);
+    EnableWindow(c(pws_cancel), FALSE);
     button(autorun, L"Автозапуск выключен", L"Autostart off");
     button(open_logs, L"Папка журналов", L"Open logs");
     button(elevate, L"Права администратора…", L"Run as administrator…");
@@ -417,6 +432,12 @@ void App::layout()
     place(stop, 22, 204, 180, 37);
     place(restart, 22, 246, 180, 37);
     place(elevate, 22, 298, 180, 36, !admin);
+    place(pws_test, 22, 345, 180, 37);
+    const bool pws_page = page == Page::pws;
+    place(pws_input, left, 184, content, 32, pws_page);
+    place(pws_run, left, 230, 160, 36, pws_page);
+    place(pws_cancel, left + 172, 230, 160, 36, pws_page);
+    place(pws_output, left, 304, content, std::max(80, height - 335), pws_page);
     place(autorun, 22, height - 108, 180, 35);
     place(open_logs, 22, height - 67, 180, 35);
     place(users_tab, left, 93, 120, 34);
@@ -516,8 +537,8 @@ void App::paint()
     }
     block(23, 116, 10, 10, state == State::online && !radio_fault ? RGB(176, 202, 117) : amber);
     label(42, 110, state_text, body, white);
-    label(23, height - 144, L"1.1.0", mono, sand);
-    const auto heading = page == Page::alerts ? tr(L"Связь оповещений", L"Alert link") :
+    label(23, height - 144, wide(LABLTE_VERSION), mono, sand);
+    const auto heading = page == Page::pws ? L"CMAS / PWS" : page == Page::alerts ? tr(L"Связь оповещений", L"Alert link") :
                          page == Page::chats ? L"Чаты" : page == Page::logs ? tr(L"Журнал станции", L"Station log") :
                          page == Page::settings ? tr(L"Настройки", L"Settings") :
                          page == Page::editor ? (edited < 0 ? tr(L"Новый абонент", L"New subscriber") :
@@ -539,6 +560,9 @@ void App::paint()
         const bool alert = current == alert_number;
         label(478, 150, alert ? tr(L"811 · Получатели рассылки", L"811 · Broadcast recipients") : tr(L"Номер ПК  09051945", L"PC number  09051945"), body, muted);
         label(width - 173, height - 53, std::to_wstring(GetWindowTextLengthW(c(chat_compose))) + L" / 70", mono, muted);
+    } else if (page == Page::pws) {
+        label(253, 148, tr(L"Учебный текст для модели очереди", L"Test text for the queue model"), body, ink);
+        label(253, 278, tr(L"Офлайн-проверки кодека, очереди, RRC и MAC", L"Offline codec, queue, RRC and MAC checks"), body, ink);
     } else if (page == Page::alerts) {
         label(253, 148, tr(L"IP или имя ПК с OsmoCBC · TCP 12346", L"OsmoCBC address or hostname · TCP 12346"), body, ink);
         label(253, 213, tr(L"Ключ подключения из OsmoCBC", L"Connection key from OsmoCBC"), body, ink);
@@ -615,7 +639,7 @@ void App::draw_button(const DRAWITEMSTRUCT& item)
     const bool pressed = item.itemState & ODS_SELECTED;
     const bool active_tab = (id == users_tab && (page == Page::users || page == Page::editor)) ||
                             (id == logs_tab && page == Page::logs) || (id == settings_tab && page == Page::settings) ||
-                            (id == chats_tab && page == Page::chats) || (id == alerts_tab && page == Page::alerts);
+                            (id == chats_tab && page == Page::chats) || (id == alerts_tab && page == Page::alerts) || (id == pws_test && page == Page::pws);
     const bool prominent = id == start || id == send_sms || id == chat_send || id == save_user || id == save_settings ||
                            id == alert_connect || active_tab;
     const auto background = disabled ? sand : prominent ? (pressed ? wine : olive) : pressed ? sand : white;
@@ -658,7 +682,7 @@ void App::show(Page target)
     }
     layout();
     refresh_controls();
-    for (const auto id : {users_tab, logs_tab, settings_tab, chats_tab, alerts_tab}) InvalidateRect(c(id), nullptr, TRUE);
+    for (const auto id : {users_tab, logs_tab, settings_tab, chats_tab, alerts_tab, pws_test}) InvalidateRect(c(id), nullptr, TRUE);
 }
 
 std::string App::selected_chat() const
@@ -979,6 +1003,12 @@ void App::action(int id)
         case chats_tab: show(Page::chats); break;
         case alerts_tab: show(Page::alerts); break;
         case alert_connect: toggle_alert_link(); break;
+        case pws_test: show(Page::pws); break;
+        case pws_run: start_pws(); break;
+        case pws_cancel:
+            if (pws_cancel_token) pws_cancel_token->store(true);
+            EnableWindow(c(pws_cancel), FALSE);
+            break;
         case chat_send: send_chat(); break;
         case alert_all: SendMessageW(c(alert_list), LB_SETSEL, TRUE, -1); break;
         case autorun: {
@@ -1138,8 +1168,57 @@ void App::poll_alert_link()
     }
 }
 
+void App::start_pws()
+{
+    if (pending_pws.valid()) return;
+    const auto message = text(c(pws_input));
+    if (message.empty() || message.size() > 300 || message.find_first_not_of(L" ") == message.npos)
+        throw std::runtime_error(tr("Введите тестовый текст длиной от 1 до 300 символов.",
+                                    "Enter a test text of 1-300 characters."));
+    for (auto ch : message) if (ch < 32 || (ch >= 0xd800 && ch <= 0xdfff))
+        throw std::runtime_error(tr("Допустимы только печатные символы UCS-2.",
+                                    "Only printable UCS-2 characters are supported."));
+    const auto input = utf8(message);
+    const auto install = install_directory(), data = station.data();
+    auto token = std::make_shared<std::atomic_bool>(false);
+    pending_pws = std::async(std::launch::async, [install, data, input, token] {
+        return run_pws_selftest(install, data, input, *token);
+    });
+    pws_cancel_token = std::move(token);
+    SetWindowTextW(c(pws_output), tr(L"Выполняются офлайн-проверки…", L"Running offline checks…"));
+    EnableWindow(c(pws_input), FALSE);
+    EnableWindow(c(pws_run), FALSE);
+    EnableWindow(c(pws_cancel), TRUE);
+}
+
+void App::poll_pws()
+{
+    if (!pending_pws.valid() || pending_pws.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    try {
+        const auto result = pending_pws.get();
+        auto contents = read(result.log);
+        std::wstring display;
+        for (auto ch : wide(contents)) {
+            if (ch == L'\n' && (display.empty() || display.back() != L'\r')) display += L'\r';
+            display += ch;
+        }
+        SetWindowTextW(c(pws_output), display.c_str());
+        const auto status = result.exit_code == 0 ? L"PASS" : result.exit_code == 125 ? L"CANCELLED" : L"FAIL";
+        station.log(std::wstring(L"[PWS offline] ") + status + L" | " + result.log.wstring());
+    } catch (const std::exception& e) {
+        auto error = wide(e.what());
+        SetWindowTextW(c(pws_output), error.c_str());
+        station.log(L"[PWS offline] FAIL: " + error);
+    }
+    pws_cancel_token.reset();
+    EnableWindow(c(pws_input), TRUE);
+    EnableWindow(c(pws_run), TRUE);
+    EnableWindow(c(pws_cancel), FALSE);
+}
+
 void App::tick()
 {
+    poll_pws();
     poll_alert_link();
     if (GetTickCount64() >= next_usb) {
         next_usb = GetTickCount64() + 2000;

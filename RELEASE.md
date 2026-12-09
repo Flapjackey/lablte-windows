@@ -1,4 +1,11 @@
-# LabLTE 1.1.0
+# LabLTE 1.2.0
+
+- The **CMAS / PWS** tab runs offline diagnostics for fixed codec fixtures, a virtual queue, the RRC buffer and MAC segment metadata. It writes the results to a per-run log.
+- The Windows package includes a separate PDSCH loopback executable. It encodes a fixed UTF-8 test string in memory and checks the decoded transport block byte for byte, including its CRC result.
+- The package build runs both diagnostics with the bundled DLLs before creating the ZIP and SHA-256 file. These checks cover software components on Windows. The diagnostics have no radio backend or handset-delivery path.
+- The GitHub Windows package uses vendor-supplied B210 images installed separately. [Setup](BUILD.md#build-and-smoke-test)
+
+## LabLTE 1.1.0
 
 - The LabLTE desktop app and OsmoCBC-Windows companion can pair over an AES-256-GCM application link on one or two Windows PCs.
 - The companion can publish text and the «Выброс» (Emission) event to the Alert link tab in LabLTE. Its status panel updates when LabLTE polls, and the operator can clear the active alert.

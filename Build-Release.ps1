@@ -1,18 +1,20 @@
 param(
     [Parameter(Mandatory)][string]$WintunRoot,
-    [Parameter(Mandatory)][string]$UhdImages,
+    [string]$UhdImages,
     [string]$ToolchainRoot = 'C:\msys64\ucrt64',
     [string]$DependenciesRoot,
     [string[]]$RuntimeBin = @(),
     [string]$Ninja,
     [string]$CMake,
     [ValidateRange(1,32)][int]$Jobs = 4,
-    [switch]$Tests
+    [switch]$Tests,
+    [switch]$ExternalUhdImages
 )
 
 $ErrorActionPreference = 'Stop'
-$version = '1.1.0'
+$version = '1.2.0'
 $bundleName = "LabLTE-$version-win64"
+if ($ExternalUhdImages) { $bundleName += '-external-uhd-images' }
 $repo = Join-Path $PSScriptRoot 'srsRAN_4G'
 $ui = Join-Path $PSScriptRoot 'LabLTE'
 $build = Join-Path $PSScriptRoot 'build'
@@ -46,7 +48,6 @@ function Invoke-Checked {
 $toolchain = Resolve-Required $ToolchainRoot
 $deps = if ($DependenciesRoot) { Resolve-Required $DependenciesRoot } else { $toolchain }
 $wintun = Resolve-Required $WintunRoot
-$uhd = Resolve-Required $UhdImages
 $toolBin = Join-Path $toolchain 'bin'
 $depBin = Join-Path $deps 'bin'
 $includes = Resolve-Required (Join-Path $deps 'include')
@@ -62,9 +63,14 @@ $fftw = CMake-Path (Resolve-Required (Join-Path $libDir 'libfftw3f.a'))
 $crypto = CMake-Path (Resolve-Required (Join-Path $libDir 'libmbedcrypto.dll.a'))
 $sctp = CMake-Path (Resolve-Required (Join-Path $libDir 'libusrsctp.dll.a'))
 $uhdLib = CMake-Path (Resolve-Required (Join-Path $libDir 'libuhd.dll.a'))
-$firmware = @('usrp_b200_fw.hex','usrp_b210_fpga.bin' | ForEach-Object {
-    Resolve-Required (Join-Path $uhd $_)
-})
+$firmware = @()
+if (-not $ExternalUhdImages) {
+    if (-not $UhdImages) { throw 'Supply -UhdImages or select -ExternalUhdImages. See BUILD.md.' }
+    $uhd = Resolve-Required $UhdImages
+    $firmware = @('usrp_b200_fw.hex','usrp_b210_fpga.bin' | ForEach-Object {
+        Resolve-Required (Join-Path $uhd $_)
+    })
+}
 $runtimeDirs = @($RuntimeBin | ForEach-Object { Resolve-Required $_ }) + @($depBin, $toolBin)
 $originalPath = $env:PATH
 $env:PATH = ($runtimeDirs + @($originalPath)) -join ';'
@@ -92,9 +98,10 @@ try {
     )
     Invoke-Checked $CMake (@('-S',$repo,'-B',$coreBuild) + $common + $engineOptions + @(
         '-DENABLE_UHD=ON', "-DUHD_INCLUDE_DIRS=$includePath", "-DUHD_LIBRARIES=$uhdLib",
-        '-DENABLE_SRSENB=ON', '-DENABLE_SRSEPC=ON'
+        '-DENABLE_SRSENB=ON', '-DENABLE_SRSEPC=ON', '-DBUILD_TESTING=ON'
     ))
-    Invoke-Checked $CMake @('--build',$coreBuild,'--target','srsenb','srsepc','--parallel',$Jobs)
+    Invoke-Checked $CMake @('--build',$coreBuild,'--target','srsenb','srsepc','lablte_pws_selftest',
+        'lablte_phy_text_test','--parallel',$Jobs)
     Invoke-Checked $CMake (@('-S',$ui,'-B',$uiBuild) + $common + @("-DCMAKE_RC_COMPILER=$windres"))
     Invoke-Checked $CMake @('--build',$uiBuild,'--parallel',$Jobs)
 
@@ -110,23 +117,31 @@ try {
     New-Item -ItemType Directory -Force -Path $engine,$config,$images,$licenseDir,$dist | Out-Null
     Copy-Item -LiteralPath (Join-Path $uiBuild 'LabLTE.exe'),(Join-Path $ui 'Internet.ps1') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $coreBuild 'srsenb\src\srsenb.exe'),
-        (Join-Path $coreBuild 'srsepc\src\srsepc.exe'),$wintunDll -Destination $engine
+        (Join-Path $coreBuild 'srsepc\src\srsepc.exe'),
+        (Join-Path $coreBuild 'srsenb\src\lablte_pws_selftest.exe'),
+        (Join-Path $coreBuild 'lib\src\phy\phch\test\lablte_phy_text_test.exe'),$wintunDll -Destination $engine
     foreach ($name in 'sib','rb','rr') {
         Copy-Item -LiteralPath (Join-Path $repo "srsenb\$name.conf.example") -Destination (Join-Path $config "$name.conf")
     }
-    Copy-Item -LiteralPath $firmware -Destination $images
+    if ($firmware.Count) { Copy-Item -LiteralPath $firmware -Destination $images }
     Copy-Item -LiteralPath (Join-Path $ui 'README.md'),(Join-Path $PSScriptRoot 'BUILD.md'),
-        (Join-Path $PSScriptRoot 'NOTICE.md') -Destination $stage
+        (Join-Path $PSScriptRoot 'NOTICE.md'),(Join-Path $PSScriptRoot 'RELEASE.md') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $licenseDir 'srsRAN-AGPL.txt')
     Copy-Item -LiteralPath (Join-Path $repo 'COPYRIGHTS.txt') -Destination (Join-Path $licenseDir 'srsRAN-COPYRIGHTS.txt')
     Copy-Item -LiteralPath $wintunLicense -Destination (Join-Path $licenseDir 'Wintun.txt')
 
-    foreach ($prefix in @($deps,$toolchain) | Select-Object -Unique) {
+    foreach ($prefix in $runtimeDirs | ForEach-Object { Split-Path -Parent $_ } | Select-Object -Unique) {
         foreach ($package in 'boost','boost-libs','fftw','libconfig','libuhd','libusb','mbedtls','usrsctp',
-                             'gcc-libs','winpthreads','libwinpthread','python','crt') {
+                             'gcc-libs','winpthreads','libwinpthread','crt') {
             $terms = Join-Path $prefix "share\licenses\$package"
             if (Test-Path -LiteralPath $terms -PathType Container) {
                 Copy-Item -LiteralPath $terms -Destination $licenseDir -Recurse -Force
+            }
+        }
+        $packageLicenses = Join-Path $prefix 'share\licenses'
+        if (Test-Path -LiteralPath $packageLicenses -PathType Container) {
+            Get-ChildItem -LiteralPath $packageLicenses -Directory -Filter 'python*' | ForEach-Object {
+                Copy-Item -LiteralPath $_.FullName -Destination $licenseDir -Recurse -Force
             }
         }
         $uhdTerms = Join-Path $prefix 'share\doc\uhd\LICENSE'
@@ -165,6 +180,22 @@ try {
     $enbHelp = & (Join-Path $engine 'srsenb.exe') --help | Out-String
     if ($LASTEXITCODE -ne 0 -or $enbHelp -notmatch 'station-stop-event') {
         throw 'Packaged eNB failed the command-line smoke test.'
+    }
+    $diagnostics = New-Item -ItemType Directory -Path (Join-Path (Split-Path $stage) 'diagnostics')
+    Push-Location $diagnostics.FullName
+    try {
+        Invoke-Checked (Join-Path $engine 'lablte_pws_selftest.exe') @()
+        $pwsLog = Get-Content -LiteralPath 'pws-selftest.log' -Raw
+        if ($pwsLog -notmatch '\[V04\] PASS' -or $pwsLog -notmatch '\[RESULT\] PASS') {
+            throw 'Packaged RRC/MAC self-test failed.'
+        }
+        $phyLog = Invoke-Checked (Join-Path $engine 'lablte_phy_text_test.exe') @()
+        $phyLog | Set-Content -LiteralPath 'phy-text.log' -Encoding utf8
+        if ($phyLog -notcontains '[PHY-TEXT] CRC AND PAYLOAD PASS') {
+            throw 'Packaged PHY self-test failed.'
+        }
+    } finally {
+        Pop-Location
     }
     $pending = Join-Path $build "$bundleName-$run.zip"
     $archive = Join-Path $dist "$bundleName.zip"

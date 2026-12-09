@@ -7,6 +7,7 @@ LabLTE is an experimental Windows x64 port and desktop controller for an isolate
 - Provides two-way SMS chats with the PC and a local broadcast channel.
 - Receives game alerts, including «Выброс» (Emission), over an encrypted application link from the optional OsmoCBC-Windows companion.
 - Includes Russian and English interfaces and a PC/SC SIM reader.
+- Includes offline RRC, MAC and PHY diagnostics that run without a B210.
 
 ## Get started
 
