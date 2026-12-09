@@ -40,4 +40,12 @@ From the repository root, with Visual Studio 2022, CMake and Python installed:
     ctest --test-dir build/cbc-no-rf -C Release -R "^protocol-and-config$" --no-tests=error --output-on-failure
     ctest --test-dir build/cbc-no-rf -C Release -R "^windows-integration$" --no-tests=error --output-on-failure
 
-Build dependencies require Internet access; runtime tests are loopback-only. Do not connect radio hardware. Native CBC CI results are pending.
+Build dependencies require Internet access; runtime tests are loopback-only. Do not connect radio hardware. Native CBC CI passed in GitHub Actions run 48387873129: both protocol-and-config and windows-integration succeeded, together with the Python and ASN.1 jobs.
+
+## Stage 4: deterministic synthetic failure scenarios
+
+The separate pws_scenario_test.py suite adds 12 tests of virtual deadlines, bounded attempt counts, confirmation only after all simulated stages accept, supersession, cancellation and partial-state reporting. A timeout does not imply rollback. No actual 3GPP protocol, network transport or hardware is implemented. Run from repository root:
+
+    python OsmoCBC-Windows/tests/pws_scenario_test.py
+
+CTest target: pws-scenarios-no-rf. Together with the original 16 tests, this gives 28 Python test cases. Stage 4 results are pending CI; previous passing results do not validate the new code.

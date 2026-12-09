@@ -25,6 +25,8 @@ jobs:
           persist-credentials: false
       - name: Run synthetic lifecycle tests
         run: python OsmoCBC-Windows/tests/pws_simulator.py
+      - name: Run deterministic failure scenarios
+        run: python OsmoCBC-Windows/tests/pws_scenario_test.py
 
   windows-cbc:
     runs-on: windows-2022
