@@ -94,6 +94,12 @@ if(BUILD_TESTING)
         add_test(NAME pws-simulation-no-rf COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/pws_simulator.py)
         set_tests_properties(pws-simulation-no-rf PROPERTIES TIMEOUT 10)
+        add_test(NAME pws-scenarios-no-rf COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/pws_scenario_test.py)
+        set_tests_properties(pws-scenarios-no-rf PROPERTIES TIMEOUT 10)
+        add_test(NAME pws-guarded-no-rf COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/pws_offline_runner.py)
+        set_tests_properties(pws-guarded-no-rf PROPERTIES TIMEOUT 10)
         add_test(NAME windows-integration COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration.py
             $<TARGET_FILE:osmo-cbc> $<TARGET_FILE:cbc-tests>)
