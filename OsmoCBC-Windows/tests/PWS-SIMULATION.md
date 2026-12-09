@@ -10,11 +10,11 @@ After configuring the existing Windows CBC project with BUILD_TESTING=ON and Pyt
 
     ctest --test-dir build/osmo-cbc -C Release -R "^pws-simulation-no-rf$" --no-tests=error --output-on-failure
 
-The tests cover synthetic JSON roundtrip, publish, duplicate suppression, conflicting revisions, replacement, cancellation, stale replay, cancellation before publication, independent event identifiers, and malformed input. The four named stages are trace labels, not independent network nodes.
+The tests cover synthetic JSON roundtrip, publish, duplicate suppression, conflicting revisions, replacement, cancellation, stale replay, cancellation before publication, independent event identifiers, and malformed input. The four stages now maintain independent in-memory state stores. They are not actual network nodes. Six additional tests cover interruption, explicit retry, cancellation during a partial failure, superseding revisions, corrupted input and state isolation.
 
 The simulation uses private synthetic event identifiers and [SIM] text. It does not generate SBc-AP, S1AP or RRC PDUs, alter SIB12, trigger paging, or deliver real warnings. Production LTE and the existing encrypted game-alert channel are unchanged.
 
-Validation: 10 Python unit tests passed in a non-Windows environment. Windows CTest integration has not been executed. No claim of end-to-end CMAS interoperability is made.
+Validation: 16 Python unit tests passed on Windows Server 2022 in GitHub Actions run 48387075220. Windows CBC CTest integration is not yet verified by this run. No claim of end-to-end CMAS interoperability is made.
 
 ## Stage 2: decoder-only ASN.1 regression
 
@@ -27,4 +27,17 @@ In an already configured full srsRAN build (not the EPC-component-only build):
 
 Keep radio hardware disconnected. Only the named test executable is run. The test target links the existing ASN.1 libraries and does not start the station.
 
-Stage 2 validation: all 10 previous Python tests were rerun successfully on a copy matching the Git blob SHA. The new C++ source and CMake registration were inspected, but could not be compiled here because the full source checkout and dependencies are unavailable. The new decoder tests must be treated as unverified until built and run. This does not implement CMAS interoperability.
+Stage 2 validation: GitHub Actions run 48387075220 compiled and passed pws_decoder_no_rf_test, s1ap_asn1_test, rrc_asn1_test and asn1_utils_test on Ubuntu 22.04. These tests do not establish end-to-end CMAS interoperability or Windows compatibility of the srsRAN C++ libraries.
+
+## Stage 3: native Windows CBC regression
+
+The next validation adds the existing CBC codec unit test and the synthetic loopback integration suite to CI. The integration harness uses only local fixture peers at 127.0.0.1 and does not launch srsRAN station processes. This tests the existing CBC companion separately from the LTE core. No new network protocol or radio behavior is introduced.
+
+From the repository root, with Visual Studio 2022, CMake and Python installed:
+
+    cmake -S OsmoCBC-Windows -B build/cbc-no-rf -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON
+    cmake --build build/cbc-no-rf --config Release --target cbc-tests osmo-cbc
+    ctest --test-dir build/cbc-no-rf -C Release -R "^protocol-and-config$" --no-tests=error --output-on-failure
+    ctest --test-dir build/cbc-no-rf -C Release -R "^windows-integration$" --no-tests=error --output-on-failure
+
+Build dependencies require Internet access; runtime tests are loopback-only. Do not connect radio hardware. Native CBC CI results are pending.
