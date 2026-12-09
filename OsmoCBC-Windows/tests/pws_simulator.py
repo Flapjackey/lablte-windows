@@ -39,15 +39,14 @@ class Event:
         return cls(**data)
 
 
-class SimulatedChain:
-    """No sockets, hardware, real protocol PDUs, or external recipients."""
+class MockNode:
+    """One independent state store in a synthetic, in-memory pipeline."""
     def __init__(self):
         self.latest = {}
         self.active = {}
-        self.trace = []
 
-    def submit(self, event):
-        event = Event.decode(event.encode())
+    def receive(self, raw):
+        event = Event.decode(raw)
         previous = self.latest.get(event.event_id)
         if previous is not None:
             if event.revision < previous.revision:
@@ -59,9 +58,34 @@ class SimulatedChain:
             self.active.pop(event.event_id, None)
         else:
             self.active[event.event_id] = event.text
-        for stage in ("mock-cbc", "mock-mme", "mock-enb", "mock-ue"):
-            self.trace.append((stage, event.event_id, event.revision, event.action))
         return "applied"
+
+
+class SimulatedChain:
+    """In-memory stages only; no sockets, hardware, real PDUs or recipients."""
+    STAGES = ("mock-cbc", "mock-mme", "mock-enb", "mock-ue")
+
+    def __init__(self):
+        self.nodes = {stage: MockNode() for stage in self.STAGES}
+        self.latest = self.nodes["mock-cbc"].latest
+        self.active = self.nodes["mock-ue"].active
+        self.blocked = set()
+        self.trace = []
+
+    def submit(self, event):
+        raw = event.encode()
+        changed = False
+        for stage, node in self.nodes.items():
+            if stage in self.blocked:
+                return "unavailable"
+            status = node.receive(raw)
+            if status in ("stale", "conflict"):
+                return status
+            if status == "applied":
+                changed = True
+                self.trace.append((stage, event.event_id, event.revision, event.action))
+            # A duplicate at an earlier node can still be new at a later node.
+        return "applied" if changed else "duplicate"
 
 
 class SimulatorTests(unittest.TestCase):
@@ -129,6 +153,65 @@ class SimulatorTests(unittest.TestCase):
         for raw in (b"{", b"[]", b"{}", b"x" * 4097, b"\xff"):
             with self.subTest(raw=raw[:12]), self.assertRaises(ValueError):
                 Event.decode(raw)
+
+
+    def test_unavailable_mme_and_retry(self):
+        self.chain.blocked.add("mock-mme")
+        self.assertEqual(self.chain.submit(self.event), "unavailable")
+        self.assertIn("sim-alpha", self.chain.nodes["mock-cbc"].active)
+        self.assertEqual(self.chain.nodes["mock-mme"].active, {})
+        self.assertEqual(self.chain.active, {})
+        self.assertEqual(len(self.chain.trace), 1)
+        self.chain.blocked.clear()
+        self.assertEqual(self.chain.submit(self.event), "applied")
+        self.assertEqual(len(self.chain.trace), 4)
+        self.assertTrue(all(node.active == self.chain.active for node in self.chain.nodes.values()))
+
+    def test_unavailable_ue_and_retry(self):
+        self.chain.blocked.add("mock-ue")
+        self.assertEqual(self.chain.submit(self.event), "unavailable")
+        self.assertIn("sim-alpha", self.chain.nodes["mock-enb"].active)
+        self.assertEqual(self.chain.active, {})
+        self.chain.blocked.clear()
+        self.assertEqual(self.chain.submit(self.event), "applied")
+        self.assertEqual(self.chain.active["sim-alpha"], self.event.text)
+        self.assertEqual(self.chain.submit(self.event), "duplicate")
+        self.assertEqual(len(self.chain.trace), 4)
+
+    def test_cancel_interrupted_then_retried(self):
+        self.chain.submit(self.event)
+        self.chain.blocked.add("mock-enb")
+        cancel = Event("sim-alpha", 2, "cancel")
+        self.assertEqual(self.chain.submit(cancel), "unavailable")
+        self.assertEqual(self.chain.nodes["mock-mme"].active, {})
+        self.assertIn("sim-alpha", self.chain.active)
+        self.chain.blocked.clear()
+        self.assertEqual(self.chain.submit(cancel), "applied")
+        self.assertTrue(all(not node.active for node in self.chain.nodes.values()))
+        self.assertEqual(self.chain.submit(self.event), "stale")
+
+    def test_new_revision_supersedes_interrupted_event(self):
+        self.chain.blocked.add("mock-mme")
+        self.assertEqual(self.chain.submit(self.event), "unavailable")
+        self.chain.blocked.clear()
+        newer = Event("sim-alpha", 2, "publish", "[SIM] Revised")
+        self.assertEqual(self.chain.submit(newer), "applied")
+        self.assertEqual(self.chain.submit(self.event), "stale")
+        self.assertTrue(all(node.latest["sim-alpha"] == newer for node in self.chain.nodes.values()))
+
+    def test_corrupted_frame_does_not_change_node(self):
+        node = self.chain.nodes["mock-mme"]
+        self.assertEqual(node.receive(self.event.encode()), "applied")
+        with self.assertRaises(ValueError):
+            node.receive(b"{")
+        self.assertEqual(node.latest, {"sim-alpha": self.event})
+        self.assertEqual(node.active, {"sim-alpha": self.event.text})
+
+    def test_nodes_do_not_share_state(self):
+        self.chain.submit(self.event)
+        nodes = list(self.chain.nodes.values())
+        self.assertEqual(len({id(node.active) for node in nodes}), 4)
+        self.assertEqual(len({id(node.latest) for node in nodes}), 4)
 
 
 if __name__ == "__main__":
