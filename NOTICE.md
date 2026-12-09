@@ -4,6 +4,8 @@ The project source in this snapshot is prepared under AGPL-3.0-or-later. Existin
 
 The underlying srsRAN 4G source is from Software Radio Systems Limited. The base revision is [a5ed6e78f10974a8dce820e8d60a6edf1f062c70](https://github.com/srsran/srsRAN_4G/commit/a5ed6e78f10974a8dce820e8d60a6edf1f062c70). The source snapshot contains local changes for the Windows toolchain, loopback SCTP transport, SGi through Wintun, NAS SMS and the desktop station controller. The upstream [copyright file](srsRAN_4G/COPYRIGHTS.txt), [licence](srsRAN_4G/LICENSE) and per-file notices are included.
 
+The optional companion uses OsmoCBC 0.5.3 as its protocol and API reference. Its Windows source and AGPL notice are under `OsmoCBC-Windows/`. Its runtime installation includes the notices for nlohmann/json, cpp-httplib and usrsctp. [OsmoCBC upstream](https://github.com/osmocom/osmo-cbc/tree/0.5.3) · [Companion license](OsmoCBC-Windows/COPYING)
+
 Build dependencies are obtained independently. Relevant upstream sources and package recipes are listed below.
 
 | Dependency | Upstream or package information |

@@ -1,4 +1,5 @@
 #include "station.h"
+#include "alert_link.h"
 #include "language.h"
 #include "../LabSIM/card.h"
 
@@ -35,12 +36,12 @@ constexpr auto terminal = RGB(43, 42, 34);
 enum Control {
     start = 100, stop, restart, users_tab, logs_tab, settings_tab, autorun, open_logs, elevate,
     add_user, read_card, edit_user, import_users, send_sms, save_user, cancel_user, save_settings,
-    chats_tab, chat_send, alert_all,
+    chats_tab, chat_send, alert_all, alerts_tab, alert_connect,
     message_edit, subscriber_list, log_edit, plmn_edit, earfcn_edit, band_combo,
     tx_slider, rx_slider, width_slider, language_combo, internet_check,
-    chat_list, chat_history, chat_compose, alert_list, first_field = 250
+    chat_list, chat_history, chat_compose, alert_list, alert_host, alert_key, alert_text, first_field = 250
 };
-enum class Page { users, logs, settings, editor, chats };
+enum class Page { users, logs, settings, editor, chats, alerts };
 
 struct Caption {
     int id;
@@ -168,6 +169,10 @@ struct App {
     ULONGLONG retry_at = 0, online_since = 0;
     size_t recovery_attempts = 0;
     std::future<labsim::CardInfo> pending_card;
+    std::optional<AlertEndpoint> alert_endpoint;
+    std::future<AlertResult> pending_alert;
+    AlertResult current_alert{AlertState::offline, {}};
+    ULONGLONG next_alert_poll = 0;
 
     int px(int value) const { return MulDiv(value, dpi, 96); }
     HWND c(int id) const { return controls[id]; }
@@ -187,6 +192,9 @@ struct App {
     void read_chat();
     void show_chat();
     void send_chat();
+    void toggle_alert_link();
+    void poll_alert_link();
+    void render_alert_link();
     std::string selected_chat() const;
     void begin_edit(int row, const labsim::CardInfo* card = nullptr);
     void refresh_controls();
@@ -243,6 +251,8 @@ void App::init()
     button(logs_tab, L"Журнал", L"Log");
     button(settings_tab, L"Настройки", L"Settings");
     button(chats_tab, L"Чаты", L"Chats");
+    button(alerts_tab, L"Связь оповещений", L"Alert link");
+    button(alert_connect, L"Подключить", L"Connect");
     button(autorun, L"Автозапуск выключен", L"Autostart off");
     button(open_logs, L"Папка журналов", L"Open logs");
     button(elevate, L"Права администратора…", L"Run as administrator…");
@@ -265,6 +275,11 @@ void App::init()
     SendMessageW(c(chat_history), EM_SETLIMITTEXT, 260000, 0);
     make(chat_compose, L"EDIT", L"", ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL, WS_EX_CLIENTEDGE);
     SendMessageW(c(chat_compose), EM_SETLIMITTEXT, 70, 0);
+    make(alert_host, L"EDIT", L"127.0.0.1", ES_AUTOHSCROLL, WS_EX_CLIENTEDGE);
+    SendMessageW(c(alert_host), EM_SETLIMITTEXT, 253, 0);
+    make(alert_key, L"EDIT", L"", ES_AUTOHSCROLL | ES_PASSWORD, WS_EX_CLIENTEDGE);
+    SendMessageW(c(alert_key), EM_SETLIMITTEXT, 64, 0);
+    make(alert_text, L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, WS_EX_CLIENTEDGE);
     make(log_edit, L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, WS_EX_CLIENTEDGE);
     SendMessageW(c(log_edit), WM_SETFONT, reinterpret_cast<WPARAM>(mono), FALSE);
     SendMessageW(c(log_edit), EM_SETLIMITTEXT, 140000, 0);
@@ -329,7 +344,7 @@ void App::init()
     }
     apply_language();
     show(Page::users);
-    station.log(L"LabLTE 1.0.0 · Windows");
+    station.log(L"LabLTE 1.1.0 · Windows");
     SetTimer(window, 1, 400, nullptr);
     tick();
 }
@@ -362,6 +377,7 @@ void App::apply_language()
     SendMessageW(band, CB_SETCURSEL, selected == CB_ERR ? 0 : selected, 0);
     load_chat_choices();
     show_chat();
+    render_alert_link();
     render_users();
     InvalidateRect(window, nullptr, FALSE);
 }
@@ -407,10 +423,16 @@ void App::layout()
     place(logs_tab, left + 125, 93, 120, 34);
     place(settings_tab, left + 250, 93, 120, 34);
     place(chats_tab, left + 375, 93, 120, 34);
+    place(alerts_tab, left + 500, 93, std::min(content - 500, 195), 34);
     const bool user_page = page == Page::users;
     const bool editing = page == Page::editor;
     const bool setting = page == Page::settings;
     const bool chat = page == Page::chats;
+    const bool link = page == Page::alerts;
+    place(alert_host, left, 173, std::min(content - 170, 375), 31, link);
+    place(alert_key, left, 237, std::min(content - 170, 375), 31, link);
+    place(alert_connect, left + std::min(content - 170, 375) + 10, 237, 145, 31, link);
+    place(alert_text, left, 370, content, height - 405, link);
     const bool alert = chat && selected_chat() == alert_number;
     const int dialog_x = left + 226;
     const int dialog_width = content - 226;
@@ -494,8 +516,9 @@ void App::paint()
     }
     block(23, 116, 10, 10, state == State::online && !radio_fault ? RGB(176, 202, 117) : amber);
     label(42, 110, state_text, body, white);
-    label(23, height - 144, L"1.0.0", mono, sand);
-    const auto heading = page == Page::chats ? L"Чаты" : page == Page::logs ? tr(L"Журнал станции", L"Station log") :
+    label(23, height - 144, L"1.1.0", mono, sand);
+    const auto heading = page == Page::alerts ? tr(L"Связь оповещений", L"Alert link") :
+                         page == Page::chats ? L"Чаты" : page == Page::logs ? tr(L"Журнал станции", L"Station log") :
                          page == Page::settings ? tr(L"Настройки", L"Settings") :
                          page == Page::editor ? (edited < 0 ? tr(L"Новый абонент", L"New subscriber") :
                              tr(L"Карточка абонента", L"Subscriber details")) : tr(L"Абоненты", L"Subscribers");
@@ -516,6 +539,24 @@ void App::paint()
         const bool alert = current == alert_number;
         label(478, 150, alert ? tr(L"811 · Получатели рассылки", L"811 · Broadcast recipients") : tr(L"Номер ПК  09051945", L"PC number  09051945"), body, muted);
         label(width - 173, height - 53, std::to_wstring(GetWindowTextLengthW(c(chat_compose))) + L" / 70", mono, muted);
+    } else if (page == Page::alerts) {
+        label(253, 148, tr(L"IP или имя ПК с OsmoCBC · TCP 12346", L"OsmoCBC address or hostname · TCP 12346"), body, ink);
+        label(253, 213, tr(L"Ключ подключения из OsmoCBC", L"Connection key from OsmoCBC"), body, ink);
+        const wchar_t* state = L"";
+        switch (current_alert.state) {
+            case AlertState::offline: state = tr(L"Канал отключён", L"Channel disconnected"); break;
+            case AlertState::connecting: state = tr(L"Подключаюсь…", L"Connecting…"); break;
+            case AlertState::connected: state = tr(L"Защищённое соединение активно", L"Encrypted connection active"); break;
+            case AlertState::unreachable: state = tr(L"OsmoCBC недоступен. Повторяю попытку…", L"OsmoCBC unreachable. Retrying…"); break;
+            case AlertState::rejected: state = tr(L"Проверьте ключ и часы на обоих ПК.", L"Check the key and both computers’ clocks."); break;
+            case AlertState::invalid_response: state = tr(L"Ответ OsmoCBC не прошёл проверку.", L"OsmoCBC response could not be verified."); break;
+        }
+        label(253, 282, state, body, current_alert.state == AlertState::connected ? olive : wine);
+        if (current_alert.emission) {
+            block(252, 310, width - 280, 29, amber);
+            label(261, 315, tr(L"ВЫБРОС · ИГРОВОЕ ОПОВЕЩЕНИЕ", L"EMISSION · GAME ALERT"), mono, ink);
+        }
+        label(253, 345, tr(L"Текущее игровое оповещение", L"Current game alert"), body, ink);
     } else if (page == Page::settings) {
         const int band_box_width = std::min(width - 560, 288);
         label(253, 153, L"LTE Band · FDD", body, ink);
@@ -574,9 +615,9 @@ void App::draw_button(const DRAWITEMSTRUCT& item)
     const bool pressed = item.itemState & ODS_SELECTED;
     const bool active_tab = (id == users_tab && (page == Page::users || page == Page::editor)) ||
                             (id == logs_tab && page == Page::logs) || (id == settings_tab && page == Page::settings) ||
-                            (id == chats_tab && page == Page::chats);
+                            (id == chats_tab && page == Page::chats) || (id == alerts_tab && page == Page::alerts);
     const bool prominent = id == start || id == send_sms || id == chat_send || id == save_user || id == save_settings ||
-                           active_tab;
+                           id == alert_connect || active_tab;
     const auto background = disabled ? sand : prominent ? (pressed ? wine : olive) : pressed ? sand : white;
     const auto foreground = disabled ? muted : prominent ? white : ink;
     const auto brush = CreateSolidBrush(background);
@@ -617,7 +658,7 @@ void App::show(Page target)
     }
     layout();
     refresh_controls();
-    for (const auto id : {users_tab, logs_tab, settings_tab, chats_tab}) InvalidateRect(c(id), nullptr, TRUE);
+    for (const auto id : {users_tab, logs_tab, settings_tab, chats_tab, alerts_tab}) InvalidateRect(c(id), nullptr, TRUE);
 }
 
 std::string App::selected_chat() const
@@ -936,6 +977,8 @@ void App::action(int id)
         case logs_tab: show(Page::logs); break;
         case settings_tab: show(Page::settings); break;
         case chats_tab: show(Page::chats); break;
+        case alerts_tab: show(Page::alerts); break;
+        case alert_connect: toggle_alert_link(); break;
         case chat_send: send_chat(); break;
         case alert_all: SendMessageW(c(alert_list), LB_SETSEL, TRUE, -1); break;
         case autorun: {
@@ -1034,8 +1077,70 @@ void App::action(int id)
     refresh_controls();
 }
 
+void App::render_alert_link()
+{
+    SetWindowTextW(c(alert_connect), alert_endpoint ? tr(L"Отключить", L"Disconnect") : tr(L"Подключить", L"Connect"));
+    EnableWindow(c(alert_connect), alert_endpoint.has_value() || !pending_alert.valid());
+    EnableWindow(c(alert_host), !alert_endpoint);
+    EnableWindow(c(alert_key), !alert_endpoint);
+    auto content = current_alert.text;
+    if (content.empty() && current_alert.state == AlertState::connected)
+        content = tr(L"Нет активного оповещения.", L"No active alert.");
+    if (content != text(c(alert_text))) SetWindowTextW(c(alert_text), content.c_str());
+    if (page == Page::alerts) {
+        RECT status{};
+        GetClientRect(window, &status);
+        status.left = px(252);
+        status.top = px(279);
+        status.bottom = px(343);
+        InvalidateRect(window, &status, FALSE);
+    }
+}
+
+void App::toggle_alert_link()
+{
+    if (alert_endpoint) {
+        alert_endpoint.reset();
+        current_alert = {AlertState::offline, {}};
+        render_alert_link();
+        return;
+    }
+    if (pending_alert.valid()) return;
+    auto host = text(c(alert_host));
+    if (host.empty() || host.find_first_not_of(L"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-.") != host.npos)
+        throw std::runtime_error(tr("Введите IPv4-адрес или имя ПК с OsmoCBC.", "Enter the IPv4 address or hostname of OsmoCBC."));
+    const auto key = alert_wire::decode_key(utf8(text(c(alert_key))));
+    if (!key) throw std::runtime_error(tr("Вставьте 64 символа ключа из OsmoCBC.", "Paste the 64-character key from OsmoCBC."));
+    alert_endpoint = AlertEndpoint{std::move(host), *key};
+    current_alert = {AlertState::connecting, {}};
+    next_alert_poll = 0;
+    render_alert_link();
+    poll_alert_link();
+}
+
+void App::poll_alert_link()
+{
+    if (pending_alert.valid() && pending_alert.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        AlertResult result{AlertState::invalid_response, {}};
+        try { result = pending_alert.get(); }
+        catch (const std::exception&) { }
+        if (alert_endpoint) {
+            const auto delay = result.state == AlertState::connected ? 2000 : 4000;
+            next_alert_poll = GetTickCount64() + delay;
+            if (current_alert.state == result.state && current_alert.text == result.text && current_alert.emission == result.emission) return;
+            current_alert = std::move(result);
+        }
+        render_alert_link();
+    }
+    if (alert_endpoint && !pending_alert.valid() && GetTickCount64() >= next_alert_poll) {
+        next_alert_poll = GetTickCount64() + 4000;
+        pending_alert = std::async(std::launch::async, poll_alert, *alert_endpoint);
+    }
+}
+
 void App::tick()
 {
+    poll_alert_link();
     if (GetTickCount64() >= next_usb) {
         next_usb = GetTickCount64() + 2000;
         auto device = detect_radio();

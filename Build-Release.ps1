@@ -11,7 +11,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$version = '1.0.0'
+$version = '1.1.0'
 $bundleName = "LabLTE-$version-win64"
 $repo = Join-Path $PSScriptRoot 'srsRAN_4G'
 $ui = Join-Path $PSScriptRoot 'LabLTE'
