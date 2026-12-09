@@ -48,4 +48,12 @@ The separate pws_scenario_test.py suite adds 12 tests of virtual deadlines, boun
 
     python OsmoCBC-Windows/tests/pws_scenario_test.py
 
-CTest target: pws-scenarios-no-rf. Together with the original 16 tests, this gives 28 Python test cases. Stage 4 results are pending CI; previous passing results do not validate the new code.
+CTest target: pws-scenarios-no-rf. Together with the original 16 tests, this gives 28 Python test cases. Stage 4 passed in GitHub Actions run 48388813983 together with the native Windows CBC and Linux ASN.1 jobs.
+
+## Stage 5: strict input validation and guarded test runner
+
+The private JSON decoder now rejects duplicate keys, nonfinite constants, non-UTF-8 encodings and invalid Unicode scalar values. Excessive nesting is reported as invalid input. The new validation suite includes boundary checks, all truncated prefixes of a synthetic frame, seeded invalid bytes and isolation of model instances. The unified runner adds three audit-guard tests and blocks socket operations, process creation and selected native library loading in the Python test process. This is defense in depth, not a system-level security sandbox. Native CBC loopback tests run separately and are unaffected.
+
+    python OsmoCBC-Windows/tests/pws_offline_runner.py
+
+CTest target: pws-guarded-no-rf. CI publishes a Markdown test summary. There are 45 Python test methods in total (16 lifecycle, 12 scenarios, 14 validation, 3 guard). Stage 5 results are pending CI. No production LTE source, protocol encoder, radio configuration or phone delivery path is changed.

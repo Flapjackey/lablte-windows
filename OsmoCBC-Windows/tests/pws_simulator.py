@@ -24,6 +24,11 @@ class Event:
             raise ValueError("synthetic text required")
         if self.action == "cancel" and self.text:
             raise ValueError("cancel must have empty text")
+        try:
+            self.event_id.encode("utf-8")
+            self.text.encode("utf-8")
+        except UnicodeError as exc:
+            raise ValueError("invalid Unicode in simulation event") from exc
 
     def encode(self):
         # Private simulation format only; never an LTE PDU.
@@ -33,7 +38,22 @@ class Event:
     def decode(cls, raw):
         if not isinstance(raw, bytes) or len(raw) > 4096:
             raise ValueError("invalid simulation frame")
-        data = json.loads(raw)
+        def unique_fields(pairs):
+            fields = {}
+            for key, value in pairs:
+                if key in fields:
+                    raise ValueError("duplicate simulation field")
+                fields[key] = value
+            return fields
+
+        def reject_constant(value):
+            raise ValueError("nonfinite JSON value")
+
+        try:
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields,
+                              parse_constant=reject_constant)
+        except RecursionError as exc:
+            raise ValueError("simulation frame too deeply nested") from exc
         if not isinstance(data, dict) or set(data) != {"event_id", "revision", "action", "text"}:
             raise ValueError("invalid simulation fields")
         return cls(**data)
