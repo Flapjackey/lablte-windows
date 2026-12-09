@@ -397,7 +397,9 @@ bool unique_socket::sctp_set_init_msg_opts(int max_init_attempts, int max_init_t
 
 int unique_socket::send_sctp(const void* data, size_t size, const sockaddr_in& to, uint32_t ppid, uint16_t stream)
 {
-  return sctp_sendmsg(sockfd, data, size, reinterpret_cast<const sockaddr*>(&to), sizeof(to), htonl(ppid), 0,
+  // Linux lksctp headers require a mutable address pointer. Preserve the caller's address.
+  sockaddr_in destination = to;
+  return sctp_sendmsg(sockfd, data, size, reinterpret_cast<sockaddr*>(&destination), sizeof(destination), htonl(ppid), 0,
                       stream, 0, 0);
 }
 
